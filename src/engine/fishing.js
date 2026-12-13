@@ -3,8 +3,8 @@ import { getFishByWater } from '../config/fish.js';
 
 export const STAGE_W = 720;
 export const STAGE_H = 1280;
-export const WATER_SURFACE_Y = 350;
-export const WATER_BOTTOM_Y = 1040;
+export const WATER_SURFACE_Y = 340;
+export const WATER_BOTTOM_Y = 980;
 export const HOOK_X = STAGE_W * 0.56;
 
 export function depthToY(depthM, maxDepthM) {
