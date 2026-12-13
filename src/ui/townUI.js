@@ -5,6 +5,7 @@ import { FISH_SPECIES, RARITY_META, getFishById } from '../config/fish.js';
 import { MILESTONE_TRIALS } from '../config/quests.js';
 import { tuning, DEFAULT_TUNING, resetTuning } from '../config/tuning.js';
 import { getFishIllustrationUrl } from '../render/fishArtist.js';
+import { getFishSpriteUrl } from '../render/assetLoader.js';
 
 function formatTime(ts) {
   if (!ts) return '未保存';
@@ -258,6 +259,13 @@ export class TownUIController {
     else if (this.activeTab === 'map') this.renderMapTab();
   }
 
+  renderNpcAvatar(npc, sizeClass = 'sm') {
+    if (npc.portrait) {
+      return `<img class="npc-portrait ${sizeClass}" src="${npc.portrait}" alt="${npc.name}" onerror="this.style.display='none';this.nextElementSibling.style.display='inline'" /><span class="npc-ava-fallback" style="display:none">${npc.avatar}</span>`;
+    }
+    return `<span class="npc-ava">${npc.avatar}</span>`;
+  }
+
   // ========== TAB 1B: 青溪悬赏委托 & 渔夫段位 & 山海试炼 ==========
   renderRewardChips(r) {
     const chips = [];
@@ -303,7 +311,7 @@ export class TownUIController {
           <div class="quest-card ${ready ? 'ready' : ''} ${q.claimed ? 'done' : ''}">
             <div class="quest-top">
               <div class="quest-title-wrap">
-                <span class="quest-ava">${npc.avatar}</span>
+                <span class="quest-ava">${this.renderNpcAvatar(npc, 'sm')}</span>
                 <div>
                   <div class="shop-item-name">${q.title} <span class="sub-tag">· ${npc.name}</span></div>
                   <div class="shop-item-desc">${q.desc}</div>
@@ -434,7 +442,7 @@ export class TownUIController {
       const active = npc.id === this.selectedNpcId ? 'active' : '';
       return `
         <button class="npc-pill ${active}" data-select-npc="${npc.id}">
-          <span class="npc-ava">${npc.avatar}</span>
+          ${this.renderNpcAvatar(npc, 'pill')}
           <span class="npc-pill-name">${npc.name}</span>
           <span class="npc-pill-tag">${info.current.title}·${discText}</span>
         </button>
@@ -487,9 +495,11 @@ export class TownUIController {
     let shopItemsHtml = '';
     if (npc.id === 'laolu') {
       shopItemsHtml += this.renderUpgradeCard('rod', '钓竿升级', RODS, s.rodLevel, 'laolu');
+      shopItemsHtml += this.renderSkinSwitcher('rod', '已拥有钓竿外观（幻化 · 保留满阶属性）', RODS, s.rodLevel, this.sm.getDisplayRod().level);
       shopItemsHtml += this.renderUpgradeCard('backpack', '随身背包（鱼护）', BACKPACKS, s.backpackLevel, 'laolu');
     } else if (npc.id === 'amu') {
       shopItemsHtml += this.renderUpgradeCard('boat', '船只造坊', BOATS, s.boatLevel, 'amu');
+      shopItemsHtml += this.renderSkinSwitcher('boat', '已拥有船只换乘（幻化 · 保留满阶性能与海域权限）', BOATS, s.boatLevel, this.sm.getDisplayBoat().level);
       shopItemsHtml += this.renderUpgradeCard('storage', '镇上存储箱', STORAGE_BOXES, s.storageLevel, 'amu');
     } else if (npc.id === 'linniang') {
       const sellCount = s.backpack.length;
@@ -533,7 +543,7 @@ export class TownUIController {
       <div class="npc-selector">${npcButtons}</div>
       <div class="npc-card">
         <div class="npc-header">
-          <div class="npc-avatar-lg">${npc.avatar}</div>
+          <div class="npc-avatar-lg">${this.renderNpcAvatar(npc, 'lg')}</div>
           <div class="npc-meta">
             <div class="npc-title-row">
               <strong>${npc.name}</strong>
@@ -633,6 +643,36 @@ export class TownUIController {
         this.renderTown();
       });
     });
+
+    this.elTownBody.querySelectorAll('[data-equip-kind]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const res = this.sm.equipSkin(btn.dataset.equipKind, Number(btn.dataset.equipLv));
+        if (res.ok) this.audio.playJig();
+        this.callbacks.onToast?.(res.msg);
+        this.renderTown();
+      });
+    });
+  }
+
+  renderSkinSwitcher(kind, title, list, ownedMaxLevel, activeDisplayLevel) {
+    if (ownedMaxLevel <= 0) return '';
+    const chips = list
+      .slice(0, ownedMaxLevel + 1)
+      .map((item) => {
+        const isActive = item.level === activeDisplayLevel;
+        return `
+          <button class="skin-chip ${isActive ? 'active' : ''}" data-equip-kind="${kind}" data-equip-lv="${item.level}">
+            ${isActive ? '✓ ' : ''}${item.name}
+          </button>
+        `;
+      })
+      .join('');
+    return `
+      <div class="shop-card skin-card">
+        <div class="shop-item-desc" style="margin-top:0;margin-bottom:6px;color:var(--gold);">${title}</div>
+        <div class="skin-chip-row">${chips}</div>
+      </div>
+    `;
   }
 
   renderUpgradeCard(kind, title, list, currentLevel, npcId) {
@@ -679,7 +719,7 @@ export class TownUIController {
           const sp = getFishById(c.fishId);
           const meta = RARITY_META[sp?.rarity || 'common'];
           const stars = '★'.repeat(c.stars);
-          const thumb = sp ? getFishIllustrationUrl(sp, 92, 46) : '';
+          const thumb = sp ? getFishSpriteUrl(sp.id) || getFishIllustrationUrl(sp, 92, 46) : '';
           return `
             <div class="fish-row">
               <div class="fish-row-left">
@@ -787,7 +827,7 @@ export class TownUIController {
         const rec = codex[sp.id];
         const meta = RARITY_META[sp.rarity] || RARITY_META.common;
         const waterName = WATERS.find((w) => w.id === sp.waterId)?.name || '';
-        const thumb = getFishIllustrationUrl(sp, 116, 56);
+        const thumb = getFishSpriteUrl(sp.id) || getFishIllustrationUrl(sp, 116, 56);
 
         if (!rec) {
           return `

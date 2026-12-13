@@ -28,6 +28,7 @@ export const NPCS = [
     shopName: '鲁氏渔具铺',
     role: '钓竿 · 随身背包',
     avatar: '🧔🏻',
+    portrait: './assets/npcs/laolu.webp',
     accent: '#c88a4b',
     favoriteFishIds: [
       'ink_catfish',
@@ -59,6 +60,7 @@ export const NPCS = [
     shopName: '灵饵茶铺',
     role: '鱼饵 · 鲜鱼收购',
     avatar: '👩🏻‍🎨',
+    portrait: './assets/npcs/linniang.webp',
     accent: '#59b5a6',
     favoriteFishIds: [
       'crimson_koi',
@@ -92,6 +94,7 @@ export const NPCS = [
     shopName: '沧澜船坊',
     role: '船只 · 镇上存储箱',
     avatar: '👨🏻‍🔧',
+    portrait: './assets/npcs/amu.webp',
     accent: '#7a8fc7',
     favoriteFishIds: [
       'golden_dragon_carp',

@@ -514,6 +514,40 @@
     .npc-pill-name { font-size: 13px; font-weight: 700; }
     .npc-pill-tag { font-size: 10px; color: var(--gold); }
 
+    .npc-portrait {
+      display: block;
+      object-fit: cover;
+      object-position: center 20%;
+      flex-shrink: 0;
+    }
+
+    .npc-portrait.pill {
+      width: 38px;
+      height: 38px;
+      border-radius: 50%;
+      border: 1.5px solid rgba(231, 190, 99, 0.55);
+      box-shadow: 0 2px 8px rgba(0, 0, 0, 0.4);
+      margin-bottom: 2px;
+    }
+
+    .npc-pill.active .npc-portrait.pill {
+      border-color: #ffe294;
+      box-shadow: 0 0 10px rgba(231, 190, 99, 0.45);
+    }
+
+    .npc-portrait.sm {
+      width: 34px;
+      height: 34px;
+      border-radius: 50%;
+      border: 1.5px solid rgba(231, 190, 99, 0.48);
+    }
+
+    .npc-portrait.lg {
+      width: 100%;
+      height: 100%;
+      border-radius: 11px;
+    }
+
     .npc-card {
       background: rgba(24, 39, 48, 0.85);
       border: 1px solid var(--border);
@@ -524,18 +558,21 @@
 
     .npc-header {
       display: flex;
-      gap: 10px;
+      gap: 11px;
       align-items: center;
     }
 
     .npc-avatar-lg {
-      width: 46px;
-      height: 46px;
-      border-radius: 12px;
+      width: 68px;
+      height: 68px;
+      border-radius: 13px;
       background: rgba(231, 190, 99, 0.14);
+      border: 1.5px solid rgba(231, 190, 99, 0.6);
+      box-shadow: 0 4px 14px rgba(0, 0, 0, 0.45);
+      overflow: hidden;
       display: grid;
       place-items: center;
-      font-size: 26px;
+      font-size: 28px;
       flex-shrink: 0;
     }
 
@@ -667,6 +704,35 @@
       background: rgba(88, 201, 185, 0.18);
       color: var(--jade);
       margin-left: 4px;
+    }
+
+    .skin-card {
+      background: rgba(16, 28, 36, 0.78);
+      border-style: dashed;
+      border-color: rgba(231, 190, 99, 0.34);
+    }
+
+    .skin-chip-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+
+    .skin-chip {
+      padding: 5px 9px;
+      border-radius: 999px;
+      border: 1px solid rgba(255, 255, 255, 0.16);
+      background: rgba(255, 255, 255, 0.06);
+      color: var(--xuan-text);
+      font-size: 11px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+
+    .skin-chip.active {
+      border-color: var(--gold);
+      background: rgba(231, 190, 99, 0.22);
+      color: #fff6dc;
     }
 
     .btn-buy, .btn-gold {

@@ -3,5 +3,6 @@ Thumbs.db
 *.log
 .env
 .env.*
+assets_raw/
 node_modules/
 .netlify/

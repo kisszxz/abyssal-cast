@@ -8,6 +8,7 @@ import {
 } from '../engine/fishing.js';
 import { RARITY_META } from '../config/fish.js';
 import { drawRealisticFish } from './fishArtist.js';
+import { preloadAllAssets, getBoatAsset, getWaterAsset, getFishAsset } from './assetLoader.js';
 
 export class CanvasRenderer {
   constructor(canvas, stateManager, sim) {
@@ -15,6 +16,8 @@ export class CanvasRenderer {
     this.ctx = canvas.getContext('2d');
     this.sm = stateManager;
     this.sim = sim;
+
+    preloadAllAssets();
 
     this.canvas.width = STAGE_W;
     this.canvas.height = STAGE_H;
@@ -69,6 +72,40 @@ export class CanvasRenderer {
   }
 
   drawSkyAndMountains(ctx, water, pal, t, camX) {
+    const waterAsset = getWaterAsset(water.id);
+    if (waterAsset) {
+      const { img } = waterAsset;
+      // Render panoramic watercolor landscape scroll with smooth 0.36x parallax across the 2.22x world!
+      const drawH = WATER_SURFACE_Y + 12;
+      const drawW = Math.max(STAGE_W + 340, drawH * (img.naturalWidth / Math.max(1, img.naturalHeight)));
+      const maxScroll = Math.max(0, drawW - STAGE_W);
+      const camRatio = camX / Math.max(1, WORLD_W - STAGE_W);
+      const sx = -camRatio * maxScroll;
+
+      ctx.save();
+      ctx.drawImage(img, sx, 0, drawW, drawH);
+
+      // Gentle mist fade at the bottom shoreline so painted mountains melt seamlessly into our animated water surface
+      const mist = ctx.createLinearGradient(0, WATER_SURFACE_Y - 38, 0, WATER_SURFACE_Y + 6);
+      mist.addColorStop(0, 'rgba(235, 240, 232, 0)');
+      mist.addColorStop(1, 'rgba(220, 232, 224, 0.38)');
+      ctx.fillStyle = mist;
+      ctx.fillRect(0, WATER_SURFACE_Y - 38, STAGE_W, 44);
+      ctx.restore();
+
+      // Keep subtle floating ambient motes over the painting
+      for (const m of this.motes) {
+        const mx = m.x - camX * 0.7;
+        if (mx < -20 || mx > STAGE_W + 20) continue;
+        const a = 0.16 + 0.35 * (0.5 + 0.5 * Math.sin(t * 2 + m.phase));
+        ctx.fillStyle = `rgba(255, 248, 225, ${a})`;
+        ctx.beginPath();
+        ctx.arc(mx + Math.sin(t + m.phase) * 8, m.y + Math.cos(t * 0.8 + m.phase) * 5, m.r, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      return;
+    }
+
     const skyGrad = ctx.createLinearGradient(0, 0, 0, WATER_SURFACE_Y);
     skyGrad.addColorStop(0, pal.skyTop);
     skyGrad.addColorStop(1, pal.skyBottom);
@@ -447,123 +484,189 @@ export class CanvasRenderer {
   }
 
   drawBoatAndAngler(ctx, t) {
-    const boatLevel = this.sm.state.boatLevel;
+    const boat = this.sm.getDisplayBoat();
+    const boatLevel = boat.level;
+    const displayRod = this.sm.getDisplayRod();
     const bobY = Math.sin(t * 2.1) * 4;
     const boatX = this.sim.boatX;
     const boatY = WATER_SURFACE_Y + 2 + bobY;
     const dir = this.sim.boatDir;
-    const tilt = Math.sin(t * 1.5) * 0.024 + (this.sim.boatVx / 320) * 0.035;
+    const tilt = Math.sin(t * 1.5) * 0.022 + (this.sim.boatVx / 320) * 0.032;
 
     ctx.save();
     ctx.translate(boatX, boatY);
     ctx.rotate(tilt);
     ctx.scale(dir, 1);
 
-    if (boatLevel === 0) {
-      ctx.fillStyle = '#5c4632';
+    let rodBaseX = 46;
+    let rodBaseY = -30;
+
+    const boatAsset = getBoatAsset(boat.id);
+    if (boatAsset) {
+      const { img, meta } = boatAsset;
+      const drawW = meta.drawW || 280;
+      const drawH = drawW * (img.naturalHeight / Math.max(1, img.naturalWidth));
+      const x0 = -drawW * 0.48;
+      const y0 = -drawH * (meta.waterlineV ?? 0.84);
+
+      // Soft breathing warm lantern halo behind/around the bow lantern
+      if (meta.lantern) {
+        const lx = x0 + meta.lantern.center.u * drawW;
+        const ly = y0 + meta.lantern.center.v * drawH;
+        const pulse = 0.82 + 0.18 * Math.sin(t * 3.8);
+        const halo = ctx.createRadialGradient(lx, ly, 3, lx, ly, 46 * pulse);
+        halo.addColorStop(0, meta.lantern.glowColor || 'rgba(255, 196, 108, 0.72)');
+        halo.addColorStop(1, 'rgba(255, 160, 70, 0)');
+        ctx.fillStyle = halo;
+        ctx.beginPath();
+        ctx.arc(lx, ly, 46 * pulse, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Draw curved dark-bamboo lantern bracket seamlessly connecting floating lantern to raft bow!
+        if (meta.lantern.drawPole && meta.lantern.poleBase && meta.lantern.hook) {
+          const px0 = x0 + meta.lantern.poleBase.u * drawW;
+          const py0 = y0 + meta.lantern.poleBase.v * drawH;
+          const hx = x0 + meta.lantern.hook.u * drawW;
+          const hy = y0 + meta.lantern.hook.v * drawH;
+          ctx.strokeStyle = '#534330';
+          ctx.lineWidth = 2.6;
+          ctx.lineCap = 'round';
+          ctx.beginPath();
+          ctx.moveTo(px0, py0);
+          ctx.quadraticCurveTo(px0 - 6, hy - 14, hx, hy - 5);
+          ctx.lineTo(hx, hy + 2);
+          ctx.stroke();
+          // Tiny bamboo joint highlight
+          ctx.strokeStyle = 'rgba(204, 186, 146, 0.45)';
+          ctx.lineWidth = 1;
+          ctx.beginPath();
+          ctx.moveTo(px0 - 2, (py0 + hy) * 0.5);
+          ctx.lineTo(px0 + 2, (py0 + hy) * 0.5);
+          ctx.stroke();
+        }
+      }
+
+      // Draw crisp watercolor boat + angler sprite!
+      ctx.drawImage(img, x0, y0, drawW, drawH);
+
+      // Subtle translucent water kiss across the bottom waterline so raft blends organically into the water
+      const kissGrad = ctx.createLinearGradient(0, -2, 0, 14);
+      kissGrad.addColorStop(0, 'rgba(235, 248, 244, 0.34)');
+      kissGrad.addColorStop(1, 'rgba(40, 88, 92, 0.25)');
+      ctx.fillStyle = kissGrad;
       ctx.beginPath();
-      ctx.roundRect(-84, -8, 168, 18, 8);
+      ctx.ellipse(6, 4, drawW * 0.44, 6, 0, 0, Math.PI * 2);
       ctx.fill();
-      ctx.strokeStyle = '#8b6d4c';
-      ctx.lineWidth = 2;
-      ctx.stroke();
-    } else if (boatLevel === 1) {
-      ctx.fillStyle = '#2d2420';
-      ctx.beginPath();
-      ctx.moveTo(-105, -10);
-      ctx.quadraticCurveTo(0, 26, 108, -14);
-      ctx.lineTo(90, 8);
-      ctx.quadraticCurveTo(0, 28, -88, 8);
-      ctx.closePath();
-      ctx.fill();
-      ctx.fillStyle = '#3b3330';
-      ctx.beginPath();
-      ctx.arc(-26, -10, 42, Math.PI, 0);
-      ctx.fill();
-      ctx.strokeStyle = '#c89b54';
-      ctx.lineWidth = 2;
-      ctx.stroke();
-    } else if (boatLevel <= 4) {
-      const hullCol = boatLevel === 4 ? '#2c3d4d' : boatLevel === 3 ? '#262b38' : '#3a221d';
-      const trimCol = boatLevel === 4 ? '#9ee8ff' : '#e5bd67';
-      ctx.fillStyle = hullCol;
-      ctx.beginPath();
-      ctx.moveTo(-118, -14);
-      ctx.quadraticCurveTo(0, 30, 126, -18);
-      ctx.lineTo(100, 12);
-      ctx.quadraticCurveTo(0, 32, -98, 12);
-      ctx.closePath();
-      ctx.fill();
-      ctx.fillStyle = boatLevel === 4 ? '#3d556b' : '#573228';
-      ctx.fillRect(-76, -48, 84, 38);
-      ctx.strokeStyle = trimCol;
-      ctx.lineWidth = 2.4;
-      ctx.strokeRect(-76, -48, 84, 38);
+
+      rodBaseX = x0 + (meta.rodMount?.u ?? 0.46) * drawW;
+      rodBaseY = y0 + (meta.rodMount?.v ?? 0.54) * drawH;
     } else {
-      const isStar = boatLevel >= 6;
-      ctx.fillStyle = isStar ? '#1e2047' : '#4a1b18';
+      if (boatLevel === 0) {
+        ctx.fillStyle = '#5c4632';
+        ctx.beginPath();
+        ctx.roundRect(-84, -8, 168, 18, 8);
+        ctx.fill();
+        ctx.strokeStyle = '#8b6d4c';
+        ctx.lineWidth = 2;
+        ctx.stroke();
+      } else if (boatLevel === 1) {
+        ctx.fillStyle = '#2d2420';
+        ctx.beginPath();
+        ctx.moveTo(-105, -10);
+        ctx.quadraticCurveTo(0, 26, 108, -14);
+        ctx.lineTo(90, 8);
+        ctx.quadraticCurveTo(0, 28, -88, 8);
+        ctx.closePath();
+        ctx.fill();
+        ctx.fillStyle = '#3b3330';
+        ctx.beginPath();
+        ctx.arc(-26, -10, 42, Math.PI, 0);
+        ctx.fill();
+        ctx.strokeStyle = '#c89b54';
+        ctx.lineWidth = 2;
+        ctx.stroke();
+      } else if (boatLevel <= 4) {
+        const hullCol = boatLevel === 4 ? '#2c3d4d' : boatLevel === 3 ? '#262b38' : '#3a221d';
+        const trimCol = boatLevel === 4 ? '#9ee8ff' : '#e5bd67';
+        ctx.fillStyle = hullCol;
+        ctx.beginPath();
+        ctx.moveTo(-118, -14);
+        ctx.quadraticCurveTo(0, 30, 126, -18);
+        ctx.lineTo(100, 12);
+        ctx.quadraticCurveTo(0, 32, -98, 12);
+        ctx.closePath();
+        ctx.fill();
+        ctx.fillStyle = boatLevel === 4 ? '#3d556b' : '#573228';
+        ctx.fillRect(-76, -48, 84, 38);
+        ctx.strokeStyle = trimCol;
+        ctx.lineWidth = 2.4;
+        ctx.strokeRect(-76, -48, 84, 38);
+      } else {
+        const isStar = boatLevel >= 6;
+        ctx.fillStyle = isStar ? '#1e2047' : '#4a1b18';
+        ctx.beginPath();
+        ctx.moveTo(-124, -18);
+        ctx.quadraticCurveTo(0, 34, 132, -22);
+        ctx.lineTo(106, 12);
+        ctx.quadraticCurveTo(0, 34, -102, 12);
+        ctx.closePath();
+        ctx.fill();
+        ctx.strokeStyle = isStar ? '#f5d276' : '#ff985c';
+        ctx.lineWidth = 2.8;
+        ctx.stroke();
+        ctx.fillStyle = isStar ? '#2c3068' : '#6e2820';
+        ctx.beginPath();
+        ctx.roundRect(-84, -52, 92, 40, 8);
+        ctx.fill();
+        ctx.stroke();
+      }
+
+      // Hanging lantern
+      const lx = boatLevel === 0 ? 74 : 98;
+      const ly = -26;
+      ctx.strokeStyle = '#473628';
+      ctx.lineWidth = 2.5;
       ctx.beginPath();
-      ctx.moveTo(-124, -18);
-      ctx.quadraticCurveTo(0, 34, 132, -22);
-      ctx.lineTo(106, 12);
-      ctx.quadraticCurveTo(0, 34, -102, 12);
+      ctx.moveTo(lx - 12, -8);
+      ctx.lineTo(lx, -36);
+      ctx.lineTo(lx, ly);
+      ctx.stroke();
+
+      const lanternGlow = ctx.createRadialGradient(lx, ly + 8, 2, lx, ly + 8, 40);
+      lanternGlow.addColorStop(0, boatLevel >= 6 ? 'rgba(248, 224, 140, 0.92)' : 'rgba(255, 198, 108, 0.85)');
+      lanternGlow.addColorStop(1, 'rgba(255, 160, 70, 0)');
+      ctx.fillStyle = lanternGlow;
+      ctx.beginPath();
+      ctx.arc(lx, ly + 8, 40, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.fillStyle = boatLevel >= 6 ? '#f5c75d' : '#e0623f';
+      ctx.beginPath();
+      ctx.ellipse(lx, ly + 7, 7, 10, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Straw-hat angler (蓑笠翁)
+      ctx.fillStyle = '#1f2529';
+      ctx.beginPath();
+      ctx.moveTo(10, -8);
+      ctx.lineTo(24, -44);
+      ctx.lineTo(44, -44);
+      ctx.lineTo(54, -8);
       ctx.closePath();
       ctx.fill();
-      ctx.strokeStyle = isStar ? '#f5d276' : '#ff985c';
-      ctx.lineWidth = 2.8;
-      ctx.stroke();
-      ctx.fillStyle = isStar ? '#2c3068' : '#6e2820';
+      ctx.fillStyle = '#c4a46b';
       ctx.beginPath();
-      ctx.roundRect(-84, -52, 92, 40, 8);
+      ctx.moveTo(8, -46);
+      ctx.lineTo(35, -66);
+      ctx.lineTo(62, -46);
+      ctx.closePath();
       ctx.fill();
+      ctx.strokeStyle = '#755c35';
+      ctx.lineWidth = 2;
       ctx.stroke();
     }
 
-    // Hanging lantern
-    const lx = boatLevel === 0 ? 74 : 98;
-    const ly = -26;
-    ctx.strokeStyle = '#473628';
-    ctx.lineWidth = 2.5;
-    ctx.beginPath();
-    ctx.moveTo(lx - 12, -8);
-    ctx.lineTo(lx, -36);
-    ctx.lineTo(lx, ly);
-    ctx.stroke();
-
-    const lanternGlow = ctx.createRadialGradient(lx, ly + 8, 2, lx, ly + 8, 40);
-    lanternGlow.addColorStop(0, boatLevel >= 6 ? 'rgba(248, 224, 140, 0.92)' : 'rgba(255, 198, 108, 0.85)');
-    lanternGlow.addColorStop(1, 'rgba(255, 160, 70, 0)');
-    ctx.fillStyle = lanternGlow;
-    ctx.beginPath();
-    ctx.arc(lx, ly + 8, 40, 0, Math.PI * 2);
-    ctx.fill();
-
-    ctx.fillStyle = boatLevel >= 6 ? '#f5c75d' : '#e0623f';
-    ctx.beginPath();
-    ctx.ellipse(lx, ly + 7, 7, 10, 0, 0, Math.PI * 2);
-    ctx.fill();
-
-    // Straw-hat angler (蓑笠翁)
-    ctx.fillStyle = '#1f2529';
-    ctx.beginPath();
-    ctx.moveTo(10, -8);
-    ctx.lineTo(24, -44);
-    ctx.lineTo(44, -44);
-    ctx.lineTo(54, -8);
-    ctx.closePath();
-    ctx.fill();
-    ctx.fillStyle = '#c4a46b';
-    ctx.beginPath();
-    ctx.moveTo(8, -46);
-    ctx.lineTo(35, -66);
-    ctx.lineTo(62, -46);
-    ctx.closePath();
-    ctx.fill();
-    ctx.strokeStyle = '#755c35';
-    ctx.lineWidth = 2;
-    ctx.stroke();
-
-    // Dynamic curved fishing rod
+    // Dynamic curved fishing rod (always real-time flexible!)
     const bend =
       this.sim.phase === 'FIGHT'
         ? 24 + (this.sim.fightTension / 100) * 58
@@ -571,17 +674,15 @@ export class CanvasRenderer {
           ? 30
           : 6;
 
-    const rodBaseX = 46;
-    const rodBaseY = -30;
     const rodTipLocalX = 148 - bend * 0.4;
     const rodTipLocalY = -104 + bend * 1.15;
 
-    ctx.strokeStyle = this.sm.state.rodLevel >= 5 ? '#f2c766' : this.sm.state.rodLevel >= 2 ? '#d9a452' : '#4a3520';
-    ctx.lineWidth = 4.2;
+    ctx.strokeStyle = displayRod.level >= 5 ? '#f2c766' : displayRod.level >= 2 ? '#d9a452' : '#4a3520';
+    ctx.lineWidth = 3.8;
     ctx.lineCap = 'round';
     ctx.beginPath();
     ctx.moveTo(rodBaseX, rodBaseY);
-    ctx.quadraticCurveTo(106, -92, rodTipLocalX, rodTipLocalY);
+    ctx.quadraticCurveTo((rodBaseX + rodTipLocalX) * 0.56, -88, rodTipLocalX, rodTipLocalY);
     ctx.stroke();
 
     this.rodTipWorldX = boatX + dir * rodTipLocalX;
@@ -665,20 +766,79 @@ export class CanvasRenderer {
         }
       }
 
-      drawRealisticFish(ctx, sp, {
-        scale: 1,
-        tailPhase: sw.tailPhase,
-        time: t,
-        detail: isActiveFight ? 'closeup' : 'underwater',
-        intentTint:
-          isActiveFight && (this.sim.fishIntent === 'SURGE' || this.sim.fishIntent === 'TELEGRAPH')
-            ? this.sim.fishIntent
-            : null,
-        depthDim: isActiveFight ? 0 : depthRatio * 0.42,
-      });
+      const fishAsset = getFishAsset(sp.id);
+      if (fishAsset) {
+        const { img, meta } = fishAsset;
+        const drawW = sp.sizePx * (meta.scaleMul || 2.3);
+        const drawH = drawW * (img.naturalHeight / Math.max(1, img.naturalWidth));
+        this.drawAnimatedFishSprite(ctx, img, drawW, drawH, sw.tailPhase, {
+          depthDim: isActiveFight ? 0 : depthRatio * 0.36,
+          intentTint:
+            isActiveFight && (this.sim.fishIntent === 'SURGE' || this.sim.fishIntent === 'TELEGRAPH')
+              ? this.sim.fishIntent
+              : null,
+        });
+      } else {
+        drawRealisticFish(ctx, sp, {
+          scale: 1,
+          tailPhase: sw.tailPhase,
+          time: t,
+          detail: isActiveFight ? 'closeup' : 'underwater',
+          intentTint:
+            isActiveFight && (this.sim.fishIntent === 'SURGE' || this.sim.fishIntent === 'TELEGRAPH')
+              ? this.sim.fishIntent
+              : null,
+          depthDim: isActiveFight ? 0 : depthRatio * 0.42,
+        });
+      }
 
       ctx.restore();
     }
+  }
+
+  /**
+   * Renders a painted fish sprite with live 10-slice sinusoidal swimming tail-undulation!
+   * Head (+X right side) stays steady while the rear body & tail (-X left side) gracefully wag!
+   */
+  drawAnimatedFishSprite(ctx, img, drawW, drawH, tailPhase, { depthDim = 0, intentTint = null } = {}) {
+    const slices = 10;
+    const sw = img.naturalWidth / slices;
+    const sh = img.naturalHeight;
+    const dw = drawW / slices;
+    const xStart = -drawW * 0.5;
+    const yStart = -drawH * 0.5;
+
+    ctx.save();
+    if (intentTint === 'SURGE') {
+      ctx.shadowColor = 'rgba(255, 68, 68, 0.92)';
+      ctx.shadowBlur = 18;
+    } else if (intentTint === 'TELEGRAPH') {
+      ctx.shadowColor = 'rgba(245, 198, 66, 0.88)';
+      ctx.shadowBlur = 14;
+    }
+
+    // Slight underwater depth atmospheric blending (keeps sprite crisp while naturally submerged)
+    if (depthDim > 0) {
+      ctx.globalAlpha = Math.max(0.76, 1 - depthDim * 0.45);
+    }
+
+    for (let i = 0; i < slices; i++) {
+      // i = 0 is tail tip (-X), i = slices-1 is snout (+X)
+      const tailFactor = 1 - i / (slices - 1); // 1 at tail, 0 at head
+      const waveY = Math.sin(tailPhase - tailFactor * 3.4) * (tailFactor * tailFactor) * drawH * 0.14;
+      ctx.drawImage(
+        img,
+        i * sw,
+        0,
+        sw + 0.8, // tiny 0.8px overlap eliminates subpixel seam lines!
+        sh,
+        xStart + i * dw,
+        yStart + waveY,
+        dw + 0.6,
+        drawH
+      );
+    }
+    ctx.restore();
   }
 
   drawLineAndHook(ctx, water, t) {
@@ -1127,14 +1287,29 @@ export class CanvasRenderer {
       ctx.fill();
 
       ctx.save();
-      ctx.translate(cx + 8, y + 112);
-      const fitScale = Math.min(2.2, 112 / Math.max(28, res.species.sizePx));
-      drawRealisticFish(ctx, res.species, {
-        scale: fitScale,
-        tailPhase: t * 5.2,
-        time: t,
-        detail: 'closeup',
-      });
+      ctx.translate(cx + 4, y + 112);
+      const caughtAsset = getFishAsset(res.species.id);
+      if (caughtAsset) {
+        const { img } = caughtAsset;
+        const maxW = 290;
+        const maxH = 135;
+        const ratio = img.naturalWidth / Math.max(1, img.naturalHeight);
+        let dw = maxW;
+        let dh = dw / ratio;
+        if (dh > maxH) {
+          dh = maxH;
+          dw = dh * ratio;
+        }
+        this.drawAnimatedFishSprite(ctx, img, dw, dh, t * 4.2, { depthDim: 0 });
+      } else {
+        const fitScale = Math.min(2.2, 112 / Math.max(28, res.species.sizePx));
+        drawRealisticFish(ctx, res.species, {
+          scale: fitScale,
+          tailPhase: t * 5.2,
+          time: t,
+          detail: 'closeup',
+        });
+      }
       ctx.restore();
 
       ctx.fillStyle = meta.color;

@@ -22,6 +22,8 @@ export function createInitialState() {
     gold: 60,
     rodLevel: 0,
     boatLevel: 0,
+    equippedRodSkin: null,   // null = 跟随最高阶钓竿；0..rodLevel = 幻化指定已拥有钓竿外观
+    equippedBoatSkin: null,  // null = 跟随最高阶船只；0..boatLevel = 幻化指定已拥有船只外观
     backpackLevel: 0,
     storageLevel: 0,
     currentWaterId: 'qingxi',
@@ -246,8 +248,40 @@ export class GameStateManager {
     return RODS[this.state.rodLevel] || RODS[0];
   }
 
+  getDisplayRod() {
+    const lv =
+      typeof this.state.equippedRodSkin === 'number' && this.state.equippedRodSkin <= this.state.rodLevel
+        ? this.state.equippedRodSkin
+        : this.state.rodLevel;
+    return RODS[lv] || RODS[0];
+  }
+
   getBoat() {
     return BOATS[this.state.boatLevel] || BOATS[0];
+  }
+
+  getDisplayBoat() {
+    const lv =
+      typeof this.state.equippedBoatSkin === 'number' && this.state.equippedBoatSkin <= this.state.boatLevel
+        ? this.state.equippedBoatSkin
+        : this.state.boatLevel;
+    return BOATS[lv] || BOATS[0];
+  }
+
+  equipSkin(kind, level) {
+    if (kind === 'boat') {
+      if (level < 0 || level > this.state.boatLevel) return { ok: false, msg: '尚未拥有该船只。' };
+      this.state.equippedBoatSkin = level;
+      this.emit();
+      return { ok: true, msg: `已换乘【${BOATS[level].name}】外观（保留最高阶船只性能与海域权限）！` };
+    }
+    if (kind === 'rod') {
+      if (level < 0 || level > this.state.rodLevel) return { ok: false, msg: '尚未拥有该钓竿。' };
+      this.state.equippedRodSkin = level;
+      this.emit();
+      return { ok: true, msg: `已换装【${RODS[level].name}】外观（保留最高阶钓竿拉力）！` };
+    }
+    return { ok: false, msg: '未知外观类型' };
   }
 
   getBackpackGear() {
@@ -688,7 +722,10 @@ export class GameStateManager {
     this.state.gold -= price;
     this.state[cfg.key] = nextLevel;
     if (kind === 'boat') {
+      this.state.equippedBoatSkin = null;
       this.state.durability = this.getMaxDurability();
+    } else if (kind === 'rod') {
+      this.state.equippedRodSkin = null;
     }
     this.state.npcAffinity[cfg.npc] = (this.state.npcAffinity[cfg.npc] || 0) + 8;
     this.emit();
