@@ -582,15 +582,17 @@ export class GameStateManager {
 
     const loved = npc.favoriteFishIds.includes(item.fishId);
     const rarityGain =
-      fish?.rarity === 'mythic'
-        ? 65
-        : fish?.rarity === 'boss'
-          ? 42
-          : fish?.rarity === 'rare'
-            ? 26
-            : fish?.rarity === 'uncommon'
-              ? 18
-              : 12;
+      fish?.rarity === 'secret'
+        ? 75
+        : fish?.rarity === 'mythic'
+          ? 65
+          : fish?.rarity === 'boss'
+            ? 42
+            : fish?.rarity === 'rare'
+              ? 26
+              : fish?.rarity === 'uncommon'
+                ? 18
+                : 12;
     const gain = loved ? Math.round(rarityGain * 1.5) : rarityGain;
 
     this.state.npcAffinity[npcId] = (this.state.npcAffinity[npcId] || 0) + gain;

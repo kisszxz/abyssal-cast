@@ -137,4 +137,23 @@ export class SafeAudioEngine {
     this.tone(783.99, 0.1, 'sine', 0.15, 0);
     this.tone(1046.5, 0.18, 'sine', 0.16, 0.07);
   }
+
+  playPerfectHook() {
+    // Crisp golden triad for 神速刺鱼
+    this.tone(587.33, 0.1, 'triangle', 0.22, 0);
+    this.tone(880.0, 0.14, 'triangle', 0.24, 0.045);
+    this.tone(1174.66, 0.22, 'sine', 0.22, 0.09);
+  }
+
+  playExhaustedCue() {
+    // Gentle bright jade chime signaling counter-attack window
+    this.tone(659.25, 0.12, 'sine', 0.15, 0);
+    this.tone(987.77, 0.18, 'triangle', 0.16, 0.06);
+  }
+
+  playTreasure() {
+    this.tone(659.25, 0.09, 'sine', 0.16, 0);
+    this.tone(783.99, 0.1, 'sine', 0.18, 0.055);
+    this.tone(1046.5, 0.18, 'triangle', 0.18, 0.11);
+  }
 }

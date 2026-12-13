@@ -5,12 +5,12 @@ import { getWaterById } from './waters.js';
 import { getFishByWater } from './fish.js';
 
 export const ANGLER_RANKS = [
-  { level: 0, title: '初钓学徒', minXp: 0, tensionBonus: 0, rareBonus: 0, durabilityBonus: 0 },
-  { level: 1, title: '溪湾钓手', minXp: 25, tensionBonus: 0.03, rareBonus: 0.03, durabilityBonus: 8 },
-  { level: 2, title: '泽畔良工', minXp: 65, tensionBonus: 0.06, rareBonus: 0.06, durabilityBonus: 16 },
-  { level: 3, title: '沧澜老手', minXp: 130, tensionBonus: 0.09, rareBonus: 0.09, durabilityBonus: 24 },
-  { level: 4, title: '逐浪宗师', minXp: 230, tensionBonus: 0.12, rareBonus: 0.12, durabilityBonus: 32 },
-  { level: 5, title: '山海钓圣', minXp: 380, tensionBonus: 0.15, rareBonus: 0.15, durabilityBonus: 40 },
+  { level: 0, title: '初钓学徒', minXp: 0, tensionBonus: 0, rareBonus: 0, secretBonus: 0, commonTrim: 0, durabilityBonus: 0 },
+  { level: 1, title: '溪湾钓手', minXp: 25, tensionBonus: 0.03, rareBonus: 0.06, secretBonus: 0.2, commonTrim: 0.08, durabilityBonus: 8 },
+  { level: 2, title: '泽畔良工', minXp: 65, tensionBonus: 0.06, rareBonus: 0.12, secretBonus: 0.45, commonTrim: 0.15, durabilityBonus: 16 },
+  { level: 3, title: '沧澜老手', minXp: 130, tensionBonus: 0.09, rareBonus: 0.18, secretBonus: 0.75, commonTrim: 0.22, durabilityBonus: 24 },
+  { level: 4, title: '逐浪宗师', minXp: 230, tensionBonus: 0.12, rareBonus: 0.25, secretBonus: 1.1, commonTrim: 0.3, durabilityBonus: 32 },
+  { level: 5, title: '山海钓圣', minXp: 380, tensionBonus: 0.15, rareBonus: 0.32, secretBonus: 1.5, commonTrim: 0.38, durabilityBonus: 40 },
 ];
 
 export function getAnglerRankInfo(xp = 0) {
@@ -162,7 +162,7 @@ export function generateDailyCommissions(unlockedWaterIds) {
           title: '奇珍灵鱼拓样',
           desc: `在任意海域钓起 2 尾灵品或以上稀有度的鱼`,
           type: 'catch_rarity',
-          minRarities: ['uncommon', 'rare', 'boss', 'mythic'],
+          minRarities: ['uncommon', 'rare', 'boss', 'mythic', 'secret'],
           target: 2,
           progress: 0,
           claimed: false,
@@ -243,6 +243,24 @@ export const MILESTONE_TRIALS = [
     desc: '压制地热上升流，钓起炎渊古兽【赤炎沧龙】',
     check: (s) => ({ cur: s.codex.crimson_mosasaur ? 1 : 0, target: 1 }),
     reward: { gold: 1150, baitId: 'mythic_elixir', baitQty: 2, allAffinity: 20, xp: 65 },
+  },
+  {
+    id: 'trial_first_secret',
+    title: '秘境寻珍',
+    desc: '钓起任意 1 种比领主更罕见的【秘珍】超稀有鱼（星夜与高段位更易现身）',
+    check: (s) => {
+      const secretIds = [
+        'glass_koi',
+        'firefly_silk_loach',
+        'leafy_seadragon',
+        'abyssal_chimaera',
+        'aurora_manta',
+        'crimson_arowana',
+        'astral_kun_spirit',
+      ];
+      return { cur: secretIds.some((id) => Boolean(s.codex[id])) ? 1 : 0, target: 1 };
+    },
+    reward: { gold: 320, baitId: 'dragon_incense', baitQty: 2, allAffinity: 15, xp: 45 },
   },
   {
     id: 'trial_mythic_god',

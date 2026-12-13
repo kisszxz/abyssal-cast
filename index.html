@@ -114,6 +114,17 @@
       font-weight: 700;
     }
 
+    .hud-weather-btn {
+      pointer-events: auto;
+      background: rgba(255, 255, 255, 0.09);
+      border: 1px solid rgba(231, 190, 99, 0.35);
+      color: #f5ebd4;
+      border-radius: 999px;
+      padding: 2px 7px;
+      font-size: 11px;
+      cursor: pointer;
+    }
+
     .dura-wrap {
       display: flex;
       align-items: center;
@@ -122,7 +133,7 @@
       border: 1px solid rgba(255, 255, 255, 0.14);
       border-radius: 999px;
       padding: 4px 10px;
-      width: 168px;
+      width: 222px;
       font-size: 11px;
       color: #cde3dc;
     }
@@ -790,9 +801,9 @@
     }
 
     .rank-perks {
-      display: flex;
-      justify-content: space-between;
-      gap: 6px;
+      display: grid;
+      grid-template-columns: repeat(2, 1fr);
+      gap: 4px 8px;
       margin-top: 8px;
       padding-top: 7px;
       border-top: 1px solid rgba(255, 255, 255, 0.08);
@@ -1185,6 +1196,7 @@
       <div class="dura-wrap">
         <span id="hud-dura-text">线 100/100</span>
         <div class="dura-bar"><div id="hud-dura-fill"></div></div>
+        <button class="hud-weather-btn" id="hud-weather" title="查看今日天色生态">☀️晴昼</button>
       </div>
     </div>
 

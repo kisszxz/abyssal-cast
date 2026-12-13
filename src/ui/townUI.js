@@ -33,9 +33,12 @@ export class TownUIController {
     this.elDebugPanel = document.getElementById('debug-panel');
     this.elSavePanel = document.getElementById('save-panel');
     this.elSaveBody = document.getElementById('save-body');
+    this.enableDebug = Boolean(callbacks.enableDebug && this.elDebugPanel);
 
     this.bindStaticControls();
-    this.renderDebugPanel();
+    if (this.enableDebug) {
+      this.renderDebugPanel();
+    }
   }
 
   bindStaticControls() {
@@ -56,9 +59,12 @@ export class TownUIController {
       this.openSavePanel();
     });
 
-    document.getElementById('btn-debug-close').addEventListener('click', () => {
-      this.elDebugPanel.classList.add('hidden');
-    });
+    const dbgClose = document.getElementById('btn-debug-close');
+    if (dbgClose && this.elDebugPanel) {
+      dbgClose.addEventListener('click', () => {
+        this.elDebugPanel.classList.add('hidden');
+      });
+    }
 
     document.getElementById('btn-save-close').addEventListener('click', () => {
       this.elSavePanel.classList.add('hidden');
@@ -81,6 +87,7 @@ export class TownUIController {
   }
 
   toggleDebug() {
+    if (!this.enableDebug || !this.elDebugPanel) return;
     this.elSavePanel.classList.add('hidden');
     this.elDebugPanel.classList.toggle('hidden');
     if (!this.elDebugPanel.classList.contains('hidden')) {
@@ -89,7 +96,7 @@ export class TownUIController {
   }
 
   openSavePanel() {
-    this.elDebugPanel.classList.add('hidden');
+    if (this.elDebugPanel) this.elDebugPanel.classList.add('hidden');
     this.elSavePanel.classList.remove('hidden');
     this.renderSavePanel();
   }
@@ -360,9 +367,10 @@ export class TownUIController {
         </div>
         <div class="aff-bar"><div class="aff-fill" style="width:${xpPct}%"></div></div>
         <div class="rank-perks">
+          <span>秘珍遇率 <strong>+${Math.round((curRank.secretBonus || 0) * 100)}%</strong></span>
+          <span>杂鱼缩减 <strong>-${Math.round((curRank.commonTrim || 0) * 100)}%</strong></span>
           <span>张力容错 <strong>+${Math.round(curRank.tensionBonus * 100)}%</strong></span>
-          <span>稀有遇率 <strong>+${Math.round(curRank.rareBonus * 100)}%</strong></span>
-          <span>鱼线耐久 <strong>+${curRank.durabilityBonus}</strong></span>
+          <span>耐久 <strong>+${curRank.durabilityBonus}</strong></span>
         </div>
       </div>
 
@@ -510,7 +518,7 @@ export class TownUIController {
                   ${bait.name} <span class="sub-tag">×${bait.bundle}份</span>
                   <span class="owned-tag">现有 ${owned}</span>
                 </div>
-                <div class="shop-item-desc">适用：${bait.depthHint} · ${bait.desc}</div>
+                <div class="shop-item-desc">${bait.sizeLabel ? `<strong>${bait.sizeLabel}</strong> · ` : ''}适用：${bait.depthHint} · ${bait.desc}</div>
               </div>
               <button class="btn-buy" data-buy-bait="${bait.id}">
                 ${hasDisc ? `<span class="old-price">${bait.price}</span>` : ''}${finalPrice} 文
@@ -1072,9 +1080,12 @@ export class TownUIController {
         )
         .join('')}
       <div class="dbg-actions">
-        <button class="btn-mini gold" id="dbg-add-gold">+5000 文测试金</button>
-        <button class="btn-mini" id="dbg-reset-tune">恢复默认手感</button>
-        <button class="btn-mini danger" id="dbg-reset-save">清空当前槽位</button>
+        <button class="btn-mini gold" id="dbg-unlock-all">🗺️ 一键全图神装</button>
+        <button class="btn-mini gold" id="dbg-spawn-boss">🐉 召唤本域Boss+秘珍</button>
+        <button class="btn-mini" id="dbg-cycle-weather">🌦️ 切换天色</button>
+        <button class="btn-mini" id="dbg-add-gold">+5000 文</button>
+        <button class="btn-mini" id="dbg-reset-tune">恢复手感</button>
+        <button class="btn-mini danger" id="dbg-reset-save">清空槽位</button>
       </div>
     `;
 
@@ -1085,6 +1096,35 @@ export class TownUIController {
         const lbl = document.getElementById(`val-${key}`);
         if (lbl) lbl.textContent = String(tuning[key]);
       });
+    });
+
+    document.getElementById('dbg-unlock-all').addEventListener('click', () => {
+      const st = this.sm.state;
+      st.boatLevel = BOATS.length - 1;
+      st.rodLevel = RODS.length - 1;
+      st.backpackLevel = BACKPACKS.length - 1;
+      st.storageLevel = STORAGE_BOXES.length - 1;
+      st.anglerXp = Math.max(st.anglerXp || 0, 400);
+      st.gold = Math.max(st.gold, 50000);
+      for (const b of BAITS) {
+        st.baits[b.id] = Math.max(st.baits[b.id] || 0, 20);
+      }
+      st.currentBaitId = 'mythic_elixir';
+      st.durability = this.sm.getMaxDurability();
+      this.sm.emit();
+      this.callbacks.onToast?.('🗺️ 已开启全图神装模式！7 大海域全解锁，可在【舆图】任意瞬移！');
+      this.renderTown();
+    });
+
+    document.getElementById('dbg-spawn-boss').addEventListener('click', () => {
+      const names = this.callbacks.onSpawnBoss?.() || [];
+      this.elDebugPanel.classList.add('hidden');
+      this.callbacks.onToast?.(names.length ? `🐉 已在船下召唤：${names.join('、')}！` : '当前水域无领主');
+    });
+
+    document.getElementById('dbg-cycle-weather').addEventListener('click', () => {
+      const w = this.callbacks.onCycleWeather?.();
+      if (w) this.callbacks.onToast?.(`${w.icon} 已切换天色为【${w.name}】：${w.hint}`);
     });
 
     document.getElementById('dbg-add-gold').addEventListener('click', () => {

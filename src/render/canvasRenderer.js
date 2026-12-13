@@ -1,4 +1,11 @@
-import { STAGE_W, STAGE_H, WATER_SURFACE_Y, WATER_BOTTOM_Y, depthToY } from '../engine/fishing.js';
+import {
+  STAGE_W,
+  STAGE_H,
+  WORLD_W,
+  WATER_SURFACE_Y,
+  WATER_BOTTOM_Y,
+  depthToY,
+} from '../engine/fishing.js';
 import { RARITY_META } from '../config/fish.js';
 import { drawRealisticFish } from './fishArtist.js';
 
@@ -12,9 +19,9 @@ export class CanvasRenderer {
     this.canvas.width = STAGE_W;
     this.canvas.height = STAGE_H;
 
-    this.motes = Array.from({ length: 30 }, (_, i) => ({
-      x: (i * 97) % STAGE_W,
-      y: 64 + ((i * 53) % (WATER_SURFACE_Y - 90)),
+    this.motes = Array.from({ length: 42 }, (_, i) => ({
+      x: (i * 113) % WORLD_W,
+      y: 62 + ((i * 53) % (WATER_SURFACE_Y - 88)),
       r: 1.2 + (i % 3) * 0.85,
       phase: i * 0.7,
     }));
@@ -25,6 +32,7 @@ export class CanvasRenderer {
     const water = this.sm.getCurrentWater();
     const pal = water.palette;
     const t = this.sim.time;
+    const camX = this.sim.cameraX;
 
     ctx.save();
     if (this.sim.shakeTime > 0) {
@@ -32,29 +40,42 @@ export class CanvasRenderer {
       ctx.translate((Math.random() - 0.5) * mag * 2, (Math.random() - 0.5) * mag * 2);
     }
 
-    this.drawSkyAndMountains(ctx, water, pal, t);
-    this.drawWaterColumn(ctx, water, pal, t);
-    this.drawBoatAndAngler(ctx, water, t);
+    this.drawSkyAndMountains(ctx, water, pal, t, camX);
+    this.drawWaterBackdrop(ctx, water, pal, t, camX);
+
+    // ---- WORLD SPACE LAYER (translated by -camX) ----
+    ctx.save();
+    ctx.translate(-camX, 0);
+    this.drawWorldLandmarksAndHazards(ctx, water, t);
+    this.drawHotspot(ctx, water, t);
+    this.drawTreasures(ctx, water, t);
+    this.drawBoatAndAngler(ctx, t);
     this.drawSwimmers(ctx, water, t);
-    this.drawFogOverlayIfNeeded(ctx, water);
     this.drawLineAndHook(ctx, water, t);
-    this.drawParticlesAndRipples(ctx);
+    this.drawParticlesRipplesAndPopups(ctx);
+    ctx.restore();
+
+    // ---- SCREEN SPACE FIXED OVERLAYS ----
+    this.drawFogOverlayIfNeeded(ctx, water, camX);
+    this.drawWeatherEffects(ctx, t);
+    this.drawDangerVignette(ctx, t);
+    this.drawDepthLabels(ctx, water);
+    this.drawPanoramaBar(ctx, water);
+    this.drawPhaseHint(ctx, t);
     this.drawFightOverlay(ctx, t);
     this.drawResultBanner(ctx, t);
 
     ctx.restore();
   }
 
-  drawSkyAndMountains(ctx, water, pal, t) {
+  drawSkyAndMountains(ctx, water, pal, t, camX) {
     const skyGrad = ctx.createLinearGradient(0, 0, 0, WATER_SURFACE_Y);
     skyGrad.addColorStop(0, pal.skyTop);
     skyGrad.addColorStop(1, pal.skyBottom);
     ctx.fillStyle = skyGrad;
     ctx.fillRect(0, 0, STAGE_W, WATER_SURFACE_Y + 6);
 
-    // Special sky atmospheres per biome
     if (water.id === 'bingyuan') {
-      // Polar aurora ribbons
       ctx.save();
       const aur = ctx.createLinearGradient(0, 40, STAGE_W, 200);
       aur.addColorStop(0, 'rgba(92, 238, 198, 0.05)');
@@ -64,7 +85,7 @@ export class CanvasRenderer {
       ctx.beginPath();
       ctx.moveTo(0, 165);
       for (let x = 0; x <= STAGE_W; x += 36) {
-        ctx.lineTo(x, 125 + Math.sin(x * 0.015 + t * 0.9) * 26);
+        ctx.lineTo(x, 125 + Math.sin((x + camX * 0.2) * 0.015 + t * 0.9) * 26);
       }
       ctx.lineTo(STAGE_W, 210);
       ctx.lineTo(0, 210);
@@ -72,10 +93,9 @@ export class CanvasRenderer {
       ctx.fill();
       ctx.restore();
     } else if (water.id === 'guixu') {
-      // Starry mythic sea-eye sky
       ctx.save();
-      for (let i = 0; i < 42; i++) {
-        const sx = (i * 137) % STAGE_W;
+      for (let i = 0; i < 46; i++) {
+        const sx = ((i * 137 - camX * 0.1) % STAGE_W + STAGE_W) % STAGE_W;
         const sy = 24 + ((i * 71) % 210);
         const tw = 0.3 + 0.7 * (0.5 + 0.5 * Math.sin(t * 2.5 + i));
         ctx.fillStyle = `rgba(255, 240, 196, ${tw * 0.75})`;
@@ -86,9 +106,9 @@ export class CanvasRenderer {
       ctx.restore();
     }
 
-    // Sun / Moon halo
-    const sunX = STAGE_W * 0.74;
-    const sunY = 172;
+    // Sun / Moon with subtle parallax
+    const sunX = STAGE_W * 0.78 - camX * 0.08;
+    const sunY = 166;
     const halo = ctx.createRadialGradient(sunX, sunY, 12, sunX, sunY, 125);
     halo.addColorStop(0, pal.sunGlow);
     halo.addColorStop(1, 'rgba(255,255,255,0)');
@@ -109,40 +129,51 @@ export class CanvasRenderer {
     ctx.arc(sunX, sunY, 32, 0, Math.PI * 2);
     ctx.fill();
 
-    // Far misty ink mountains
+    // Far panoramic ink mountains (0.28x parallax across 2.2x scroll)
+    ctx.save();
+    ctx.translate(-camX * 0.28, 0);
     ctx.fillStyle = pal.mountainFar;
     ctx.beginPath();
-    ctx.moveTo(0, WATER_SURFACE_Y);
-    ctx.quadraticCurveTo(130, 210, 270, 275);
-    ctx.quadraticCurveTo(420, 175, 560, 265);
-    ctx.quadraticCurveTo(655, 220, STAGE_W, 255);
-    ctx.lineTo(STAGE_W, WATER_SURFACE_Y);
+    ctx.moveTo(-40, WATER_SURFACE_Y);
+    ctx.quadraticCurveTo(140, 200, 290, 272);
+    ctx.quadraticCurveTo(450, 168, 620, 260);
+    ctx.quadraticCurveTo(790, 185, 960, 268);
+    ctx.quadraticCurveTo(1140, 175, 1320, 262);
+    ctx.lineTo(1320, WATER_SURFACE_Y);
     ctx.closePath();
     ctx.fill();
+    ctx.restore();
 
-    // Near ink ridge
+    // Near ink ridge (0.52x parallax)
+    ctx.save();
+    ctx.translate(-camX * 0.52, 0);
     ctx.fillStyle = pal.mountainNear;
     ctx.beginPath();
-    ctx.moveTo(0, WATER_SURFACE_Y);
-    ctx.quadraticCurveTo(95, 270, 210, 312);
-    ctx.quadraticCurveTo(360, 260, 490, 320);
-    ctx.quadraticCurveTo(620, 278, STAGE_W, 305);
-    ctx.lineTo(STAGE_W, WATER_SURFACE_Y);
+    ctx.moveTo(-40, WATER_SURFACE_Y);
+    ctx.quadraticCurveTo(110, 262, 240, 308);
+    ctx.quadraticCurveTo(410, 250, 560, 314);
+    ctx.quadraticCurveTo(720, 256, 890, 306);
+    ctx.quadraticCurveTo(1060, 248, 1240, 304);
+    ctx.quadraticCurveTo(1380, 272, 1520, 308);
+    ctx.lineTo(1520, WATER_SURFACE_Y);
     ctx.closePath();
     ctx.fill();
+    ctx.restore();
 
-    // Drifting mist clouds
+    // Drifting clouds
     ctx.fillStyle = water.id === 'rongyan' ? 'rgba(255, 160, 110, 0.14)' : 'rgba(255, 250, 240, 0.2)';
-    for (let i = 0; i < 3; i++) {
-      const cx = ((t * (7 + i * 3) + i * 260) % (STAGE_W + 240)) - 120;
-      const cy = 128 + i * 44;
+    for (let i = 0; i < 4; i++) {
+      const cx = (((t * (7 + i * 2.5) + i * 230 - camX * 0.18) % (STAGE_W + 240)) + STAGE_W + 240) % (STAGE_W + 240) - 120;
+      const cy = 122 + (i % 3) * 42;
       ctx.beginPath();
-      ctx.ellipse(cx, cy, 85 + i * 18, 15, 0, 0, Math.PI * 2);
+      ctx.ellipse(cx, cy, 82 + i * 14, 14, 0, 0, Math.PI * 2);
       ctx.fill();
     }
 
-    // Floating ambient motes / snow / embers / fireflies
+    // Floating ambient motes
     for (const m of this.motes) {
+      const sx = m.x - camX * 0.7;
+      if (sx < -20 || sx > STAGE_W + 20) continue;
       const a = 0.22 + 0.5 * (0.5 + 0.5 * Math.sin(t * 2 + m.phase));
       let col = `rgba(255, 248, 225, ${a * 0.5})`;
       if (water.id === 'luhua') col = `rgba(225, 255, 160, ${a})`;
@@ -151,12 +182,12 @@ export class CanvasRenderer {
       else if (water.id === 'guixu') col = `rgba(247, 214, 116, ${a * 0.78})`;
       ctx.fillStyle = col;
       ctx.beginPath();
-      ctx.arc(m.x + Math.sin(t + m.phase) * 8, m.y + Math.cos(t * 0.8 + m.phase) * 5, m.r, 0, Math.PI * 2);
+      ctx.arc(sx + Math.sin(t + m.phase) * 8, m.y + Math.cos(t * 0.8 + m.phase) * 5, m.r, 0, Math.PI * 2);
       ctx.fill();
     }
   }
 
-  drawWaterColumn(ctx, water, pal, t) {
+  drawWaterBackdrop(ctx, water, pal, t, camX) {
     const wGrad = ctx.createLinearGradient(0, WATER_SURFACE_Y, 0, STAGE_H);
     wGrad.addColorStop(0, pal.waterTop);
     wGrad.addColorStop(0.35, pal.waterMid);
@@ -165,182 +196,270 @@ export class CanvasRenderer {
     ctx.fillStyle = wGrad;
     ctx.fillRect(0, WATER_SURFACE_Y, STAGE_W, STAGE_H - WATER_SURFACE_Y);
 
-    // Subtle Tyndall light rays
+    // Tyndall light rays scrolling subtly
     ctx.save();
-    const rayAlpha = water.id === 'chenchuan' ? 0.06 : 0.13;
-    for (let i = 0; i < 4; i++) {
-      const rx = 120 + i * 165 + Math.sin(t * 0.5 + i) * 18;
-      const rayGrad = ctx.createLinearGradient(rx, WATER_SURFACE_Y, rx - 60, WATER_SURFACE_Y + 390);
+    const rayAlpha = water.id === 'chenchuan' ? 0.06 : 0.12;
+    for (let i = 0; i < 6; i++) {
+      const rx = ((i * 220 - camX * 0.6) % (STAGE_W + 260) + STAGE_W + 260) % (STAGE_W + 260) - 80 + Math.sin(t * 0.5 + i) * 14;
+      const rayGrad = ctx.createLinearGradient(rx, WATER_SURFACE_Y, rx - 60, WATER_SURFACE_Y + 380);
       rayGrad.addColorStop(0, `rgba(245, 248, 232, ${rayAlpha})`);
       rayGrad.addColorStop(1, 'rgba(245, 248, 232, 0)');
       ctx.fillStyle = rayGrad;
       ctx.beginPath();
-      ctx.moveTo(rx - 28, WATER_SURFACE_Y);
-      ctx.lineTo(rx + 28, WATER_SURFACE_Y);
-      ctx.lineTo(rx - 30, WATER_SURFACE_Y + 390);
-      ctx.lineTo(rx - 105, WATER_SURFACE_Y + 390);
+      ctx.moveTo(rx - 26, WATER_SURFACE_Y);
+      ctx.lineTo(rx + 26, WATER_SURFACE_Y);
+      ctx.lineTo(rx - 30, WATER_SURFACE_Y + 380);
+      ctx.lineTo(rx - 100, WATER_SURFACE_Y + 380);
       ctx.closePath();
       ctx.fill();
     }
     ctx.restore();
 
-    // Animated water surface wave ribbon
+    // Animated water surface ribbon
     ctx.strokeStyle = 'rgba(240, 248, 244, 0.65)';
     ctx.lineWidth = 3;
     ctx.beginPath();
     for (let x = 0; x <= STAGE_W; x += 18) {
-      const y = WATER_SURFACE_Y + Math.sin(x * 0.025 + t * 2.4) * 3.5;
+      const y = WATER_SURFACE_Y + Math.sin((x + camX) * 0.025 + t * 2.4) * 3.5;
       if (x === 0) ctx.moveTo(x, y);
       else ctx.lineTo(x, y);
     }
     ctx.stroke();
+  }
 
-    // Floating ice floes in Bingyuan
-    if (water.id === 'bingyuan') {
-      ctx.fillStyle = 'rgba(220, 242, 252, 0.72)';
-      for (const ix of [490, 610]) {
-        const iy = WATER_SURFACE_Y + Math.sin(t * 1.6 + ix) * 3;
-        ctx.beginPath();
-        ctx.moveTo(ix - 34, iy + 2);
-        ctx.lineTo(ix - 20, iy - 10);
-        ctx.lineTo(ix + 24, iy - 8);
-        ctx.lineTo(ix + 38, iy + 4);
-        ctx.closePath();
-        ctx.fill();
-      }
-    }
-
+  drawWorldLandmarksAndHazards(ctx, water, t) {
     const mech = water.mechanics || {};
     const maxD = water.maxDepth;
 
-    // Biome underwater specials
+    // Localized weed belt with natural open channels (Show, don't tell — zero text labels!)
     if (mech.hasWeeds && mech.weedZone) {
       const wy1 = depthToY(mech.weedZone.minM, maxD);
       const wy2 = depthToY(mech.weedZone.maxM, maxD);
       ctx.save();
-      ctx.fillStyle = 'rgba(26, 62, 48, 0.28)';
-      ctx.fillRect(0, wy1, STAGE_W, wy2 - wy1);
-      ctx.strokeStyle = 'rgba(104, 168, 126, 0.48)';
-      ctx.lineWidth = 4;
-      for (let wx = 40; wx < STAGE_W; wx += 62) {
+      for (let wx = 32; wx < WORLD_W - 20; wx += 44) {
+        const inGap = this.sim.weedGaps.some((gx) => Math.abs(wx - gx) < 88);
+        if (inGap) continue;
+        ctx.fillStyle = 'rgba(20, 52, 38, 0.3)';
+        ctx.fillRect(wx - 22, wy1, 44, wy2 - wy1);
+        ctx.strokeStyle = 'rgba(98, 172, 122, 0.62)';
+        ctx.lineWidth = 4.4;
         ctx.beginPath();
         ctx.moveTo(wx, wy2 + 12);
-        const sway = Math.sin(t * 1.8 + wx * 0.05) * 18;
-        ctx.quadraticCurveTo(wx + sway, (wy1 + wy2) / 2, wx - sway * 0.5, wy1 - 6);
+        const sway = Math.sin(t * 1.8 + wx * 0.04) * 16;
+        ctx.quadraticCurveTo(wx + sway, (wy1 + wy2) / 2, wx - sway * 0.5, wy1 - 8);
+        ctx.stroke();
+        // Secondary thinner frond for richer organic contrast against open gaps
+        ctx.strokeStyle = 'rgba(130, 200, 148, 0.38)';
+        ctx.lineWidth = 2.2;
+        ctx.beginPath();
+        ctx.moveTo(wx + 10, wy2 + 10);
+        ctx.quadraticCurveTo(wx + 10 - sway * 0.7, (wy1 + wy2) / 2 + 8, wx + 14 + sway * 0.4, wy1 + 4);
         ctx.stroke();
       }
-      ctx.fillStyle = 'rgba(170, 224, 186, 0.7)';
-      ctx.font = '500 17px "PingFang SC", sans-serif';
-      ctx.textAlign = 'right';
-      ctx.fillText('🌿 缠草带（轻点抖竿可脱草）', STAGE_W - 24, wy1 + 24);
       ctx.restore();
     }
 
+    // Sea current ribbons across 1600px width
     if (mech.currentStrength) {
-      // Flowing horizontal sea current ribbons
       ctx.save();
       ctx.strokeStyle = 'rgba(165, 228, 240, 0.16)';
       ctx.lineWidth = 2;
       const dir = Math.sin(t * 0.85) >= 0 ? 1 : -1;
-      for (let i = 0; i < 4; i++) {
-        const cy = WATER_SURFACE_Y + 170 + i * 125;
-        const cx = ((t * 55 * dir + i * 210) % (STAGE_W + 200) + STAGE_W + 200) % (STAGE_W + 200) - 100;
+      for (let i = 0; i < 8; i++) {
+        const cy = WATER_SURFACE_Y + 150 + (i % 4) * 115;
+        const cx = (((t * 58 * dir + i * 210) % WORLD_W) + WORLD_W) % WORLD_W;
         ctx.beginPath();
-        ctx.moveTo(cx - 55, cy);
-        ctx.quadraticCurveTo(cx, cy - 10, cx + 55, cy);
+        ctx.moveTo(cx - 58, cy);
+        ctx.quadraticCurveTo(cx, cy - 10, cx + 58, cy);
         ctx.stroke();
       }
       ctx.restore();
     }
 
+    // Floating ice floes in Bingyuan
+    if (water.id === 'bingyuan') {
+      ctx.fillStyle = 'rgba(220, 242, 252, 0.72)';
+      for (const ix of [260, 660, 1080, 1410]) {
+        const iy = WATER_SURFACE_Y + Math.sin(t * 1.6 + ix) * 3;
+        ctx.beginPath();
+        ctx.moveTo(ix - 38, iy + 2);
+        ctx.lineTo(ix - 22, iy - 11);
+        ctx.lineTo(ix + 26, iy - 9);
+        ctx.lineTo(ix + 42, iy + 4);
+        ctx.closePath();
+        ctx.fill();
+      }
+    }
+
+    // Localized volcanic thermal columns in Rongyan
     if (mech.thermalUpdraft) {
-      // Glowing volcanic thermal plumes rising from seabed
       ctx.save();
-      for (let i = 0; i < 3; i++) {
-        const vx = 180 + i * 185;
-        const vGrad = ctx.createLinearGradient(vx, WATER_BOTTOM_Y, vx, WATER_BOTTOM_Y - 340);
-        vGrad.addColorStop(0, 'rgba(255, 112, 62, 0.28)');
+      for (let i = 0; i < this.sim.thermalVents.length; i++) {
+        const vx = this.sim.thermalVents[i];
+        const vGrad = ctx.createLinearGradient(vx, WATER_BOTTOM_Y, vx, WATER_BOTTOM_Y - 350);
+        vGrad.addColorStop(0, 'rgba(255, 112, 62, 0.34)');
         vGrad.addColorStop(1, 'rgba(255, 112, 62, 0)');
         ctx.fillStyle = vGrad;
         ctx.beginPath();
-        ctx.moveTo(vx - 38, WATER_BOTTOM_Y + 10);
-        ctx.quadraticCurveTo(vx + Math.sin(t * 2 + i) * 24, WATER_BOTTOM_Y - 170, vx - 14, WATER_BOTTOM_Y - 340);
-        ctx.lineTo(vx + 22, WATER_BOTTOM_Y - 340);
-        ctx.quadraticCurveTo(vx + 28 + Math.sin(t * 2 + i) * 24, WATER_BOTTOM_Y - 170, vx + 38, WATER_BOTTOM_Y + 10);
+        ctx.moveTo(vx - 52, WATER_BOTTOM_Y + 10);
+        ctx.quadraticCurveTo(vx + Math.sin(t * 2 + i) * 22, WATER_BOTTOM_Y - 175, vx - 20, WATER_BOTTOM_Y - 350);
+        ctx.lineTo(vx + 24, WATER_BOTTOM_Y - 350);
+        ctx.quadraticCurveTo(vx + 30 + Math.sin(t * 2 + i) * 22, WATER_BOTTOM_Y - 175, vx + 52, WATER_BOTTOM_Y + 10);
         ctx.closePath();
         ctx.fill();
       }
       ctx.restore();
     }
 
+    // Mythic star-ring in Taigu Guixu
     if (mech.abyssalVortex) {
-      // Rotating faint mythic star-ring in Taigu Guixu abyss
       ctx.save();
-      ctx.translate(STAGE_W * 0.5, WATER_BOTTOM_Y - 125);
+      ctx.translate(WORLD_W * 0.5, WATER_BOTTOM_Y - 125);
       ctx.rotate(t * 0.14);
-      ctx.strokeStyle = 'rgba(242, 199, 102, 0.18)';
+      ctx.strokeStyle = 'rgba(242, 199, 102, 0.2)';
       ctx.lineWidth = 2;
       ctx.setLineDash([12, 10]);
       ctx.beginPath();
-      ctx.arc(0, 0, 140, 0, Math.PI * 2);
+      ctx.arc(0, 0, 148, 0, Math.PI * 2);
       ctx.stroke();
       ctx.beginPath();
-      ctx.arc(0, 0, 92, 0, Math.PI * 2);
+      ctx.arc(0, 0, 96, 0, Math.PI * 2);
       ctx.stroke();
       ctx.setLineDash([]);
       ctx.restore();
     }
 
-    // Depth layer dashed markers & labels
-    ctx.save();
-    ctx.font = '600 20px "PingFang SC", "Songti SC", serif';
-    for (let i = 0; i < water.layers.length; i++) {
-      const layer = water.layers[i];
-      const yTop = depthToY(layer.minM, maxD);
-      if (i > 0) {
-        ctx.strokeStyle = 'rgba(235, 242, 236, 0.16)';
-        ctx.lineWidth = 1.5;
-        ctx.setLineDash([8, 10]);
-        ctx.beginPath();
-        ctx.moveTo(26, yTop);
-        ctx.lineTo(STAGE_W - 26, yTop);
-        ctx.stroke();
-        ctx.setLineDash([]);
-      }
-      ctx.fillStyle = 'rgba(235, 245, 240, 0.44)';
-      ctx.textAlign = 'left';
-      ctx.fillText(layer.name, 24, yTop + 30);
-      ctx.font = '500 16px "PingFang SC", sans-serif';
-      ctx.fillStyle = 'rgba(235, 245, 240, 0.28)';
-      ctx.fillText(`${layer.minM}-${layer.maxM}m`, 24, yTop + 52);
-      ctx.font = '600 20px "PingFang SC", "Songti SC", serif';
-    }
-    ctx.restore();
-
-    // Riverbed / Seabed silhouette
-    ctx.fillStyle = 'rgba(6, 12, 18, 0.88)';
+    // Panoramic underwater seabed silhouette + scenic stone/reef landmarks across 1600px
+    ctx.fillStyle = 'rgba(6, 12, 18, 0.9)';
     ctx.beginPath();
     ctx.moveTo(0, STAGE_H);
-    ctx.lineTo(0, WATER_BOTTOM_Y + 20);
-    ctx.quadraticCurveTo(180, WATER_BOTTOM_Y - 12, 360, WATER_BOTTOM_Y + 14);
-    ctx.quadraticCurveTo(560, WATER_BOTTOM_Y + 34, STAGE_W, WATER_BOTTOM_Y - 6);
-    ctx.lineTo(STAGE_W, STAGE_H);
+    ctx.lineTo(0, WATER_BOTTOM_Y + 14);
+    ctx.quadraticCurveTo(220, WATER_BOTTOM_Y - 26, 440, WATER_BOTTOM_Y + 12);
+    ctx.quadraticCurveTo(680, WATER_BOTTOM_Y + 32, 920, WATER_BOTTOM_Y - 18);
+    ctx.quadraticCurveTo(1180, WATER_BOTTOM_Y + 26, 1400, WATER_BOTTOM_Y - 22);
+    ctx.lineTo(WORLD_W, WATER_BOTTOM_Y + 10);
+    ctx.lineTo(WORLD_W, STAGE_H);
     ctx.closePath();
     ctx.fill();
+
+    // Subtle sunken ancient stone pillars / swaying seabed kelp for sense of horizontal motion!
+    ctx.save();
+    ctx.strokeStyle = 'rgba(84, 134, 124, 0.24)';
+    ctx.lineWidth = 4;
+    for (const kx of [190, 420, 740, 1030, 1360]) {
+      ctx.beginPath();
+      ctx.moveTo(kx, WATER_BOTTOM_Y + 10);
+      ctx.quadraticCurveTo(kx + Math.sin(t * 1.4 + kx) * 14, WATER_BOTTOM_Y - 45, kx - 6, WATER_BOTTOM_Y - 82);
+      ctx.stroke();
+    }
+    ctx.restore();
   }
 
-  drawBoatAndAngler(ctx, water, t) {
+  drawHotspot(ctx, water, t) {
+    const hs = this.sim.hotspot;
+    const pulse = 0.65 + 0.35 * Math.sin(t * 3.4);
+
+    ctx.save();
+    // Vertical ethereal jade-gold spirit column
+    const colGrad = ctx.createLinearGradient(hs.x, WATER_SURFACE_Y, hs.x, WATER_BOTTOM_Y);
+    colGrad.addColorStop(0, `rgba(245, 210, 118, ${0.2 * pulse})`);
+    colGrad.addColorStop(0.5, `rgba(116, 224, 200, ${0.1 * pulse})`);
+    colGrad.addColorStop(1, 'rgba(116, 224, 200, 0)');
+    ctx.fillStyle = colGrad;
+    ctx.fillRect(hs.x - hs.radius * 0.72, WATER_SURFACE_Y, hs.radius * 1.44, WATER_BOTTOM_Y - WATER_SURFACE_Y);
+
+    // Shimmering water surface rings
+    ctx.strokeStyle = `rgba(255, 224, 130, ${0.75 * pulse})`;
+    ctx.lineWidth = 2.5;
+    ctx.beginPath();
+    ctx.ellipse(hs.x, WATER_SURFACE_Y + 2, 54 + Math.sin(t * 3) * 8, 10, 0, 0, Math.PI * 2);
+    ctx.stroke();
+
+    ctx.strokeStyle = `rgba(148, 240, 218, ${0.5 * pulse})`;
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    ctx.ellipse(hs.x, WATER_SURFACE_Y + 2, 86, 15, 0, 0, Math.PI * 2);
+    ctx.stroke();
+
+    // Rising spirit motes inside hotspot
+    ctx.fillStyle = 'rgba(255, 232, 158, 0.75)';
+    for (let i = 0; i < 6; i++) {
+      const py = WATER_BOTTOM_Y - (((t * 48 + i * 95) % (WATER_BOTTOM_Y - WATER_SURFACE_Y)));
+      const px = hs.x + Math.sin(t * 2 + i * 1.7) * 44;
+      ctx.beginPath();
+      ctx.arc(px, py, 2.4, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Floating hotspot tag
+    ctx.fillStyle = 'rgba(18, 28, 34, 0.8)';
+    ctx.beginPath();
+    ctx.roundRect(hs.x - 56, WATER_SURFACE_Y - 34, 112, 24, 12);
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(245, 210, 118, 0.65)';
+    ctx.lineWidth = 1.2;
+    ctx.stroke();
+    ctx.fillStyle = '#ffe6a3';
+    ctx.font = '700 14px "PingFang SC", sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText('✨ 灵泉鱼窝', hs.x, WATER_SURFACE_Y - 17);
+    ctx.restore();
+    void water;
+  }
+
+  drawTreasures(ctx, water, t) {
+    const maxD = water.maxDepth;
+    for (const tr of this.sim.treasures) {
+      const y = depthToY(tr.depth, maxD) + Math.sin(tr.bobPhase) * 6;
+      const pulse = 0.7 + 0.3 * Math.sin(t * 4 + tr.bobPhase);
+
+      ctx.save();
+      ctx.translate(tr.x, y);
+      const glowCol =
+        tr.kind === 'coin'
+          ? `rgba(255, 214, 102, ${0.42 * pulse})`
+          : tr.kind === 'silk'
+            ? `rgba(126, 236, 214, ${0.42 * pulse})`
+            : `rgba(245, 162, 98, ${0.46 * pulse})`;
+      const g = ctx.createRadialGradient(0, 0, 3, 0, 0, 26);
+      g.addColorStop(0, glowCol);
+      g.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx.fillStyle = g;
+      ctx.beginPath();
+      ctx.arc(0, 0, 26, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Drawn icon container
+      ctx.fillStyle = 'rgba(16, 28, 36, 0.78)';
+      ctx.strokeStyle = tr.kind === 'silk' ? '#7ce8d4' : '#f2c766';
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.arc(0, 0, 14, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.font = '15px sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(tr.kind === 'coin' ? '🪙' : tr.kind === 'silk' ? '🧵' : '🎁', 0, 1);
+      ctx.restore();
+    }
+  }
+
+  drawBoatAndAngler(ctx, t) {
     const boatLevel = this.sm.state.boatLevel;
     const bobY = Math.sin(t * 2.1) * 4;
-    const boatX = STAGE_W * 0.31;
+    const boatX = this.sim.boatX;
     const boatY = WATER_SURFACE_Y + 2 + bobY;
+    const dir = this.sim.boatDir;
+    const tilt = Math.sin(t * 1.5) * 0.024 + (this.sim.boatVx / 320) * 0.035;
 
     ctx.save();
     ctx.translate(boatX, boatY);
-    ctx.rotate(Math.sin(t * 1.5) * 0.025);
+    ctx.rotate(tilt);
+    ctx.scale(dir, 1);
 
     if (boatLevel === 0) {
-      // 古渡竹筏
       ctx.fillStyle = '#5c4632';
       ctx.beginPath();
       ctx.roundRect(-84, -8, 168, 18, 8);
@@ -349,7 +468,6 @@ export class CanvasRenderer {
       ctx.lineWidth = 2;
       ctx.stroke();
     } else if (boatLevel === 1) {
-      // 乌篷灵舟
       ctx.fillStyle = '#2d2420';
       ctx.beginPath();
       ctx.moveTo(-105, -10);
@@ -366,7 +484,6 @@ export class CanvasRenderer {
       ctx.lineWidth = 2;
       ctx.stroke();
     } else if (boatLevel <= 4) {
-      // 破浪楼船 / 镇雾宝船 / 破冰玄舰
       const hullCol = boatLevel === 4 ? '#2c3d4d' : boatLevel === 3 ? '#262b38' : '#3a221d';
       const trimCol = boatLevel === 4 ? '#9ee8ff' : '#e5bd67';
       ctx.fillStyle = hullCol;
@@ -383,7 +500,6 @@ export class CanvasRenderer {
       ctx.lineWidth = 2.4;
       ctx.strokeRect(-76, -48, 84, 38);
     } else {
-      // 赤阳火舟 / 沧溟星槎 (Mythic Vessel!)
       const isStar = boatLevel >= 6;
       ctx.fillStyle = isStar ? '#1e2047' : '#4a1b18';
       ctx.beginPath();
@@ -403,7 +519,7 @@ export class CanvasRenderer {
       ctx.stroke();
     }
 
-    // Hanging bow lantern (渔火)
+    // Hanging lantern
     const lx = boatLevel === 0 ? 74 : 98;
     const ly = -26;
     ctx.strokeStyle = '#473628';
@@ -427,7 +543,7 @@ export class CanvasRenderer {
     ctx.ellipse(lx, ly + 7, 7, 10, 0, 0, Math.PI * 2);
     ctx.fill();
 
-    // Angler silhouette (蓑笠翁)
+    // Straw-hat angler (蓑笠翁)
     ctx.fillStyle = '#1f2529';
     ctx.beginPath();
     ctx.moveTo(10, -8);
@@ -457,28 +573,55 @@ export class CanvasRenderer {
 
     const rodBaseX = 46;
     const rodBaseY = -30;
-    const rodTipX = 165 - bend * 0.45;
-    const rodTipY = -108 + bend * 1.15;
+    const rodTipLocalX = 148 - bend * 0.4;
+    const rodTipLocalY = -104 + bend * 1.15;
 
     ctx.strokeStyle = this.sm.state.rodLevel >= 5 ? '#f2c766' : this.sm.state.rodLevel >= 2 ? '#d9a452' : '#4a3520';
     ctx.lineWidth = 4.2;
     ctx.lineCap = 'round';
     ctx.beginPath();
     ctx.moveTo(rodBaseX, rodBaseY);
-    ctx.quadraticCurveTo(118, -94, rodTipX, rodTipY);
+    ctx.quadraticCurveTo(106, -92, rodTipLocalX, rodTipLocalY);
     ctx.stroke();
 
-    this.rodTipWorldX = boatX + rodTipX;
-    this.rodTipWorldY = boatY + rodTipY;
-    void water;
+    this.rodTipWorldX = boatX + dir * rodTipLocalX;
+    this.rodTipWorldY = boatY + rodTipLocalY;
     ctx.restore();
+
+    // Subtle vertical drop-point aim line when IDLE (turns bright gold when aimed inside 灵泉鱼窝!)
+    if (this.sim.phase === 'IDLE') {
+      const dropX = this.sim.getCastDropX();
+      const inSpot = this.sim.isDropInHotspot(dropX);
+      ctx.save();
+      ctx.strokeStyle = inSpot ? 'rgba(255, 224, 130, 0.72)' : 'rgba(235, 245, 240, 0.34)';
+      ctx.lineWidth = inSpot ? 2.2 : 1.5;
+      ctx.setLineDash([6, 7]);
+      ctx.beginPath();
+      ctx.moveTo(this.rodTipWorldX, this.rodTipWorldY);
+      ctx.lineTo(dropX, WATER_SURFACE_Y + 60);
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      // Target water ring
+      ctx.strokeStyle = inSpot ? '#ffe082' : 'rgba(235, 245, 240, 0.5)';
+      ctx.lineWidth = inSpot ? 2.4 : 1.5;
+      ctx.beginPath();
+      ctx.ellipse(dropX, WATER_SURFACE_Y + 2, inSpot ? 22 : 15, 5, 0, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+    }
   }
 
   drawSwimmers(ctx, water, t) {
     const maxD = water.maxDepth;
+    const camX = this.sim.cameraX;
     for (const sw of this.sim.swimmers) {
+      // Frustum cull outside visible viewport for silky 60fps
+      if (sw.x < camX - 140 || sw.x > camX + STAGE_W + 140) continue;
+
       const y = depthToY(sw.depth, maxD);
       const sp = sw.species;
+      const isSecret = sp.rarity === 'secret';
       const isMythic = sp.rarity === 'mythic';
       const isBoss = sp.rarity === 'boss' || isMythic;
       const isRare = sp.rarity === 'rare';
@@ -489,57 +632,53 @@ export class CanvasRenderer {
       ctx.translate(sw.x, y);
       ctx.scale(sw.dir, 1);
 
-      // Subtle atmospheric aura for rare / boss / mythic creatures
-      if (isBoss || isRare) {
-        const pulse = 0.65 + 0.35 * Math.sin(t * (isMythic ? 4.5 : 3.2));
-        const auraR = sp.sizePx * (isMythic ? 1.55 : 1.3);
+      if (isSecret || isBoss || isRare || (isActiveFight && this.sim.fishIntent === 'EXHAUSTED')) {
+        const pulse = 0.65 + 0.35 * Math.sin(t * (isSecret ? 5.2 : isMythic ? 4.5 : 3.2));
+        const auraR = sp.sizePx * (isSecret ? 1.55 : isMythic ? 1.55 : 1.3);
         const aura = ctx.createRadialGradient(0, 0, sp.sizePx * 0.15, 0, 0, auraR);
-        aura.addColorStop(
-          0,
-          isMythic
-            ? `rgba(247, 214, 116, ${0.42 * pulse})`
-            : isBoss
-              ? `rgba(242, 193, 90, ${0.32 * pulse})`
-              : `rgba(110, 224, 210, ${0.2 * pulse})`
-        );
+        const col =
+          isActiveFight && this.sim.fishIntent === 'EXHAUSTED'
+            ? `rgba(126, 240, 214, ${0.46 * pulse})`
+            : isSecret
+              ? `rgba(214, 168, 255, ${0.46 * pulse})`
+              : isMythic
+                ? `rgba(247, 214, 116, ${0.42 * pulse})`
+                : isBoss
+                  ? `rgba(242, 193, 90, ${0.32 * pulse})`
+                  : `rgba(110, 224, 210, ${0.2 * pulse})`;
+        aura.addColorStop(0, col);
         aura.addColorStop(1, 'rgba(0,0,0,0)');
         ctx.fillStyle = aura;
         ctx.beginPath();
         ctx.arc(0, 0, auraR, 0, Math.PI * 2);
         ctx.fill();
+
+        // Delicate pearlescent orbiting sparkles for Ultra-Rare【秘珍】!
+        if (isSecret) {
+          ctx.fillStyle = `rgba(245, 228, 255, ${0.75 * pulse})`;
+          for (let k = 0; k < 3; k++) {
+            const ang = t * 2.4 + (k * Math.PI * 2) / 3;
+            ctx.beginPath();
+            ctx.arc(Math.cos(ang) * sp.sizePx * 0.85, Math.sin(ang) * sp.sizePx * 0.42, 2.2, 0, Math.PI * 2);
+            ctx.fill();
+          }
+        }
       }
 
-      // Draw naturalistic anatomical fish!
       drawRealisticFish(ctx, sp, {
         scale: 1,
         tailPhase: sw.tailPhase,
         time: t,
         detail: isActiveFight ? 'closeup' : 'underwater',
-        intentTint: isActiveFight && this.sim.fishIntent !== 'CALM' ? this.sim.fishIntent : null,
+        intentTint:
+          isActiveFight && (this.sim.fishIntent === 'SURGE' || this.sim.fishIntent === 'TELEGRAPH')
+            ? this.sim.fishIntent
+            : null,
         depthDim: isActiveFight ? 0 : depthRatio * 0.42,
       });
 
       ctx.restore();
     }
-  }
-
-  drawFogOverlayIfNeeded(ctx, water) {
-    if (!water.mechanics?.fogAbyss) return;
-    // Foggy shipwreck bay: gentle darkness veil with clear spotlight around hook!
-    const hx = this.sim.phase === 'IDLE' ? STAGE_W * 0.56 : this.sim.hookX + this.sim.hookSway;
-    const hy =
-      this.sim.phase === 'IDLE'
-        ? WATER_SURFACE_Y + 120
-        : depthToY(this.sim.hookDepth, water.maxDepth);
-
-    ctx.save();
-    const fogGrad = ctx.createRadialGradient(hx, hy, 75, hx, hy, 310);
-    fogGrad.addColorStop(0, 'rgba(5, 10, 18, 0)');
-    fogGrad.addColorStop(0.75, 'rgba(5, 10, 18, 0.36)');
-    fogGrad.addColorStop(1, 'rgba(4, 8, 14, 0.58)');
-    ctx.fillStyle = fogGrad;
-    ctx.fillRect(0, WATER_SURFACE_Y + 60, STAGE_W, WATER_BOTTOM_Y - WATER_SURFACE_Y);
-    ctx.restore();
   }
 
   drawLineAndHook(ctx, water, t) {
@@ -548,13 +687,16 @@ export class CanvasRenderer {
     const maxD = water.maxDepth;
     const hx = this.sim.hookX + this.sim.hookSway;
     const hy = depthToY(this.sim.hookDepth, maxD);
-    const tipX = this.rodTipWorldX ?? STAGE_W * 0.52;
+    const tipX = this.rodTipWorldX ?? this.sim.boatX + 120;
     const tipY = this.rodTipWorldY ?? WATER_SURFACE_Y - 95;
 
     let lineColor = 'rgba(235, 245, 240, 0.78)';
     let lineW = 2;
     if (this.sim.phase === 'FIGHT') {
-      if (this.sim.fightTension > 76) {
+      if (this.sim.fishIntent === 'EXHAUSTED') {
+        lineColor = '#7cf2dc';
+        lineW = 2.8;
+      } else if (this.sim.fightTension > 76) {
         lineColor = '#ff5252';
         lineW = 3.2;
       } else if (this.sim.fightTension > 48) {
@@ -574,11 +716,11 @@ export class CanvasRenderer {
     if (this.sim.phase === 'FIGHT') {
       ctx.lineTo(hx, hy);
     } else {
-      ctx.quadraticCurveTo((tipX + hx) * 0.5 + 10, WATER_SURFACE_Y, hx, hy);
+      ctx.quadraticCurveTo((tipX + hx) * 0.5, WATER_SURFACE_Y, hx, hy);
     }
     ctx.stroke();
 
-    // Floating bobber at water surface
+    // Floating bobber
     const bobX = tipX + (hx - tipX) * ((WATER_SURFACE_Y - tipY) / Math.max(10, hy - tipY));
     const bobDip = this.sim.phase === 'BITE' ? 10 + Math.sin(t * 32) * 5 : Math.sin(t * 4) * 2;
     ctx.fillStyle = '#e0523c';
@@ -606,7 +748,7 @@ export class CanvasRenderer {
     ctx.fill();
 
     // Depth pill
-    ctx.fillStyle = 'rgba(10, 22, 30, 0.75)';
+    ctx.fillStyle = 'rgba(10, 22, 30, 0.78)';
     ctx.beginPath();
     ctx.roundRect(hx + 16, hy - 14, 78, 26, 13);
     ctx.fill();
@@ -627,27 +769,28 @@ export class CanvasRenderer {
 
     if (this.sim.phase === 'BITE') {
       const pulse = 1 + Math.sin(t * 24) * 0.1;
+      const inPerfect = this.sim.biteElapsed <= 0.65;
       ctx.save();
       ctx.translate(hx, hy - 58);
       ctx.scale(pulse, pulse);
-      ctx.fillStyle = '#d9483b';
+      ctx.fillStyle = inPerfect ? '#e09a26' : '#d9483b';
       ctx.beginPath();
-      ctx.roundRect(-78, -24, 156, 46, 23);
+      ctx.roundRect(-98, -24, 196, 46, 23);
       ctx.fill();
-      ctx.strokeStyle = '#ffe39e';
+      ctx.strokeStyle = '#fff0b3';
       ctx.lineWidth = 3;
       ctx.stroke();
       ctx.fillStyle = '#fff9eb';
-      ctx.font = '700 22px "PingFang SC", sans-serif';
+      ctx.font = '700 21px "PingFang SC", sans-serif';
       ctx.textAlign = 'center';
-      ctx.fillText('咬钩！快提竿！', 0, 7);
+      ctx.fillText(inPerfect ? '⚡ 咬钩！速提暴击' : '咬钩！快提竿！', 0, 7);
       ctx.restore();
     }
 
     ctx.restore();
   }
 
-  drawParticlesAndRipples(ctx) {
+  drawParticlesRipplesAndPopups(ctx) {
     ctx.save();
     for (const rp of this.sim.ripples) {
       ctx.strokeStyle = rp.color;
@@ -664,6 +807,214 @@ export class CanvasRenderer {
       ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2);
       ctx.fill();
     }
+    ctx.font = '700 20px "PingFang SC", sans-serif';
+    ctx.textAlign = 'center';
+    for (const pop of this.sim.popups) {
+      ctx.globalAlpha = Math.max(0, Math.min(1, pop.life / pop.maxLife * 1.4));
+      ctx.fillStyle = 'rgba(10, 18, 24, 0.78)';
+      ctx.fillText(pop.text, pop.x + 2, pop.y + 2);
+      ctx.fillStyle = pop.color;
+      ctx.fillText(pop.text, pop.x, pop.y);
+    }
+    ctx.restore();
+  }
+
+  drawFogOverlayIfNeeded(ctx, water, camX) {
+    if (!water.mechanics?.fogAbyss) return;
+    const hxScreen =
+      this.sim.phase === 'IDLE'
+        ? this.sim.getCastDropX() - camX
+        : this.sim.hookX + this.sim.hookSway - camX;
+    const hy =
+      this.sim.phase === 'IDLE'
+        ? WATER_SURFACE_Y + 120
+        : depthToY(this.sim.hookDepth, water.maxDepth);
+
+    ctx.save();
+    const fogGrad = ctx.createRadialGradient(hxScreen, hy, 80, hxScreen, hy, 315);
+    fogGrad.addColorStop(0, 'rgba(5, 10, 18, 0)');
+    fogGrad.addColorStop(0.75, 'rgba(5, 10, 18, 0.36)');
+    fogGrad.addColorStop(1, 'rgba(4, 8, 14, 0.58)');
+    ctx.fillStyle = fogGrad;
+    ctx.fillRect(0, WATER_SURFACE_Y + 50, STAGE_W, WATER_BOTTOM_Y - WATER_SURFACE_Y);
+    ctx.restore();
+  }
+
+  drawDepthLabels(ctx, water) {
+    const maxD = water.maxDepth;
+    ctx.save();
+    ctx.font = '600 20px "PingFang SC", "Songti SC", serif';
+    for (let i = 0; i < water.layers.length; i++) {
+      const layer = water.layers[i];
+      const yTop = depthToY(layer.minM, maxD);
+      if (i > 0) {
+        ctx.strokeStyle = 'rgba(235, 242, 236, 0.16)';
+        ctx.lineWidth = 1.5;
+        ctx.setLineDash([8, 10]);
+        ctx.beginPath();
+        ctx.moveTo(24, yTop);
+        ctx.lineTo(STAGE_W - 24, yTop);
+        ctx.stroke();
+        ctx.setLineDash([]);
+      }
+      ctx.fillStyle = 'rgba(235, 245, 240, 0.44)';
+      ctx.textAlign = 'left';
+      ctx.fillText(layer.name, 24, yTop + 30);
+      ctx.font = '500 16px "PingFang SC", sans-serif';
+      ctx.fillStyle = 'rgba(235, 245, 240, 0.28)';
+      ctx.fillText(`${layer.minM}-${layer.maxM}m`, 24, yTop + 52);
+      ctx.font = '600 20px "PingFang SC", "Songti SC", serif';
+    }
+    ctx.restore();
+  }
+
+  // Sleek Panorama Bar showing boat & glowing 灵泉鱼窝 across the 2.22x wide water!
+  drawPanoramaBar(ctx, water) {
+    const barW = 240;
+    const barH = 14;
+    const bx = 24;
+    const by = 132;
+
+    ctx.save();
+    ctx.fillStyle = 'rgba(10, 20, 28, 0.68)';
+    ctx.strokeStyle = 'rgba(231, 190, 99, 0.35)';
+    ctx.lineWidth = 1.2;
+    ctx.beginPath();
+    ctx.roundRect(bx, by, barW, barH, 7);
+    ctx.fill();
+    ctx.stroke();
+
+    // Visible camera viewport slice
+    const viewX = bx + (this.sim.cameraX / WORLD_W) * barW;
+    const viewW = (STAGE_W / WORLD_W) * barW;
+    ctx.fillStyle = 'rgba(116, 204, 192, 0.22)';
+    ctx.beginPath();
+    ctx.roundRect(viewX, by + 2, viewW, barH - 4, 5);
+    ctx.fill();
+
+    // Hotspot golden beacon dot
+    const hsX = bx + (this.sim.hotspot.x / WORLD_W) * barW;
+    ctx.fillStyle = '#ffe082';
+    ctx.beginPath();
+    ctx.arc(hsX, by + barH / 2, 4.5, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Boat marker dot
+    const bPos = bx + (this.sim.boatX / WORLD_W) * barW;
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath();
+    ctx.arc(bPos, by + barH / 2, 3.8, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Directional compass arrow if hotspot is off-screen!
+    const hsScreenX = this.sim.hotspot.x - this.sim.cameraX;
+    if (this.sim.phase === 'IDLE' && (hsScreenX < 30 || hsScreenX > STAGE_W - 30)) {
+      const goRight = hsScreenX > STAGE_W - 30;
+      const ax = goRight ? STAGE_W - 92 : 92;
+      const ay = WATER_SURFACE_Y - 22;
+      ctx.fillStyle = 'rgba(18, 28, 34, 0.8)';
+      ctx.strokeStyle = 'rgba(245, 210, 118, 0.72)';
+      ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      ctx.roundRect(ax - 70, ay - 15, 140, 30, 15);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = '#ffe6a3';
+      ctx.font = '700 15px "PingFang SC", sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText(goRight ? '✨ 鱼窝在右侧 ›' : '‹ 鱼窝在左侧 ✨', ax, ay + 5);
+    }
+
+    ctx.restore();
+    void water;
+  }
+
+  drawWeatherEffects(ctx, t) {
+    const w = this.sim.weather;
+    if (!w || w.id === 'sunny') return;
+
+    ctx.save();
+    if (w.tint) {
+      ctx.fillStyle = w.tint;
+      ctx.fillRect(0, 0, STAGE_W, WATER_SURFACE_Y + 4);
+      // Very soft tint below surface
+      ctx.globalAlpha = 0.45;
+      ctx.fillRect(0, WATER_SURFACE_Y + 4, STAGE_W, WATER_BOTTOM_Y - WATER_SURFACE_Y);
+      ctx.globalAlpha = 1;
+    }
+
+    if (w.id === 'rain') {
+      // Poetic slanted Chinese ink-rain streaks + tiny surface splash rings
+      ctx.strokeStyle = 'rgba(220, 240, 244, 0.38)';
+      ctx.lineWidth = 1.4;
+      for (let i = 0; i < 36; i++) {
+        const rx = ((i * 73 + t * 140) % (STAGE_W + 80)) - 40;
+        const ry = ((i * 59 + t * 520) % (WATER_SURFACE_Y + 12));
+        ctx.beginPath();
+        ctx.moveTo(rx, ry);
+        ctx.lineTo(rx - 6, ry + 18);
+        ctx.stroke();
+      }
+      ctx.strokeStyle = 'rgba(225, 245, 244, 0.35)';
+      ctx.lineWidth = 1.2;
+      for (let i = 0; i < 5; i++) {
+        const phase = (t * 1.8 + i * 0.43) % 1;
+        const sx = 60 + ((i * 157 + Math.floor(t + i) * 89) % (STAGE_W - 120));
+        ctx.globalAlpha = 1 - phase;
+        ctx.beginPath();
+        ctx.ellipse(sx, WATER_SURFACE_Y + 2, 4 + phase * 18, 2 + phase * 4, 0, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+    } else if (w.id === 'night') {
+      // Twinkling stars in sky for all waters during Starlight Night
+      for (let i = 0; i < 32; i++) {
+        const sx = (i * 119 + 30) % STAGE_W;
+        const sy = 22 + ((i * 67) % 185);
+        const tw = 0.25 + 0.75 * (0.5 + 0.5 * Math.sin(t * 2.8 + i * 1.3));
+        ctx.fillStyle = `rgba(248, 242, 224, ${tw * 0.72})`;
+        ctx.beginPath();
+        ctx.arc(sx, sy, 1 + (i % 2) * 0.85, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+    ctx.restore();
+  }
+
+  drawDangerVignette(ctx, t) {
+    if (this.sim.phase !== 'FIGHT' || this.sim.fightTension < 80) return;
+    const severity = Math.min(1, (this.sim.fightTension - 80) / 20);
+    const pulse = 0.65 + 0.35 * Math.sin(t * 18);
+    const alpha = severity * pulse * 0.45;
+
+    ctx.save();
+    const grad = ctx.createRadialGradient(
+      STAGE_W / 2,
+      STAGE_H / 2,
+      STAGE_W * 0.28,
+      STAGE_W / 2,
+      STAGE_H / 2,
+      STAGE_H * 0.62
+    );
+    grad.addColorStop(0, 'rgba(217, 54, 48, 0)');
+    grad.addColorStop(1, `rgba(217, 48, 42, ${alpha})`);
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, STAGE_W, STAGE_H);
+    ctx.restore();
+  }
+
+  drawPhaseHint(ctx, t) {
+    // Minimal poetic breathing hints — vanish cleanly once the player has sailed & cast once!
+    const a = 0.52 + 0.28 * Math.sin(t * 3);
+    ctx.save();
+    ctx.textAlign = 'center';
+    ctx.font = '600 16px "PingFang SC", sans-serif';
+    if (this.sim.phase === 'IDLE' && !this.sim.hasMovedBoatEver) {
+      ctx.fillStyle = `rgba(255, 244, 214, ${a})`;
+      ctx.fillText('‹ 滑水面移舟寻鱼窝 · 点底部抛竿 ›', STAGE_W / 2, WATER_SURFACE_Y + 40);
+    } else if (this.sim.phase === 'SINKING' && this.sim.castsThisSession <= 1) {
+      ctx.fillStyle = `rgba(216, 245, 236, ${a * 0.8})`;
+      ctx.fillText('‹ 滑屏微操鱼钩 · 躲小鱼 / 捞宝匣 ›', STAGE_W / 2, WATER_SURFACE_Y + 34);
+    }
     ctx.restore();
   }
 
@@ -672,16 +1023,22 @@ export class CanvasRenderer {
 
     const intent = this.sim.fishIntent;
     const cx = STAGE_W / 2;
-    const panelY = 175;
+    const panelY = 172;
 
     ctx.save();
-    ctx.fillStyle = 'rgba(13, 24, 32, 0.86)';
+    ctx.fillStyle = 'rgba(13, 24, 32, 0.88)';
     ctx.beginPath();
     ctx.roundRect(56, panelY, STAGE_W - 112, 148, 20);
     ctx.fill();
     ctx.strokeStyle =
-      intent === 'SURGE' ? '#ff5c5c' : intent === 'TELEGRAPH' ? '#f5c242' : 'rgba(170, 214, 198, 0.45)';
-    ctx.lineWidth = intent === 'SURGE' ? 3.5 : 2;
+      intent === 'SURGE'
+        ? '#ff5c5c'
+        : intent === 'EXHAUSTED'
+          ? '#6ee8cf'
+          : intent === 'TELEGRAPH'
+            ? '#f5c242'
+            : 'rgba(170, 214, 198, 0.45)';
+    ctx.lineWidth = intent === 'SURGE' || intent === 'EXHAUSTED' ? 3.5 : 2;
     ctx.stroke();
 
     let label = '平静游弋 · 按住猛收！';
@@ -692,12 +1049,15 @@ export class CanvasRenderer {
     } else if (intent === 'SURGE') {
       label = '🔥 红光狂飙 · 松手泄力！';
       pillBg = '#c93838';
+    } else if (intent === 'EXHAUSTED') {
+      label = '✨ 鱼已力竭 · 按住双倍猛收！';
+      pillBg = '#1d8f7e';
     }
 
     const shakeX = intent === 'TELEGRAPH' ? Math.sin(t * 50) * 4 : 0;
     ctx.fillStyle = pillBg;
     ctx.beginPath();
-    ctx.roundRect(cx - 170 + shakeX, panelY + 14, 340, 38, 19);
+    ctx.roundRect(cx - 178 + shakeX, panelY + 14, 356, 38, 19);
     ctx.fill();
     ctx.fillStyle = '#fffaf0';
     ctx.font = '700 20px "PingFang SC", sans-serif';
@@ -717,14 +1077,14 @@ export class CanvasRenderer {
     ctx.beginPath();
     ctx.roundRect(barX, panelY + 86, barW, 14, 7);
     ctx.fill();
-    ctx.fillStyle = '#58c9b9';
+    ctx.fillStyle = intent === 'EXHAUSTED' ? '#7ef7de' : '#58c9b9';
     ctx.beginPath();
     ctx.roundRect(barX, panelY + 86, Math.max(8, (barW * this.sim.fightProgress) / 100), 14, 7);
     ctx.fill();
 
     ctx.textAlign = 'left';
     ctx.fillStyle = this.sim.fightTension > 75 ? '#ff7b7b' : '#ebd7ad';
-    ctx.fillText('鱼线张力（满则断线）', barX, panelY + 121);
+    ctx.fillText(intent === 'EXHAUSTED' ? '鱼线张力（力竭期零上涨！）' : '鱼线张力（满则断线）', barX, panelY + 121);
     ctx.textAlign = 'right';
     ctx.fillText(`${Math.round(this.sim.fightTension)}%`, barX + barW, panelY + 121);
 
@@ -758,7 +1118,6 @@ export class CanvasRenderer {
       ctx.lineWidth = 3;
       ctx.stroke();
 
-      // Naturalistic Closeup Fish Trophy Showcase!
       const glow = ctx.createRadialGradient(cx, y + 112, 12, cx, y + 112, 115);
       glow.addColorStop(0, 'rgba(231, 190, 99, 0.24)');
       glow.addColorStop(1, 'rgba(0, 0, 0, 0)');
@@ -796,7 +1155,7 @@ export class CanvasRenderer {
       ctx.fillStyle = res.storedInBackpack ? '#9cd4c4' : '#f2bd6b';
       ctx.font = '500 17px "PingFang SC", sans-serif';
       ctx.fillText(
-        res.storedInBackpack ? '已收入随身背包（自动已存档 · 点按继续抛竿）' : `背包已满，就地放生换得 ${res.autoSoldGold} 文`,
+        res.storedInBackpack ? '已收入随身背包（自动已存档 · 点抛竿继续）' : `背包已满，就地放生换得 ${res.autoSoldGold} 文`,
         cx,
         y + 282
       );
@@ -826,12 +1185,22 @@ export class CanvasRenderer {
       ctx.lineWidth = 2.5;
       ctx.stroke();
       ctx.fillStyle = '#e8f1ee';
-      ctx.font = '700 28px "PingFang SC", serif';
+      ctx.font = '700 26px "PingFang SC", serif';
       ctx.textAlign = 'center';
-      ctx.fillText('鱼儿脱钩游远了', cx, y + 148);
+      ctx.fillText(
+        res.reason === 'TIMEOUT' ? '搏斗过久 · 鱼儿磨松鱼钩潜逃！' : '鱼儿脱钩游远了',
+        cx,
+        y + 148
+      );
       ctx.fillStyle = '#a7c2bc';
       ctx.font = '500 18px "PingFang SC", sans-serif';
-      ctx.fillText('鱼平静时可按住持续拉近，再来一竿！', cx, y + 194);
+      ctx.fillText(
+        res.reason === 'TIMEOUT'
+          ? '切莫一味久拖，抓住平静与力竭期果断猛收！'
+          : '红光后抓住「力竭喘息」趁势猛收！',
+        cx,
+        y + 194
+      );
     }
     ctx.restore();
   }

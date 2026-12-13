@@ -2,7 +2,7 @@ import { BAITS } from './config/items.js';
 import { getFishById, getFishByWater } from './config/fish.js';
 import { GameStateManager } from './engine/state.js';
 import { SafeAudioEngine } from './engine/audio.js';
-import { FishingSimulation, STAGE_W, STAGE_H } from './engine/fishing.js';
+import { FishingSimulation, STAGE_W, STAGE_H, WORLD_W } from './engine/fishing.js';
 import { CanvasRenderer } from './render/canvasRenderer.js';
 import { TownUIController } from './ui/townUI.js';
 
@@ -15,6 +15,7 @@ const renderer = new CanvasRenderer(canvas, sm, sim);
 
 // HUD elements
 const elWaterName = document.getElementById('hud-water');
+const elWeather = document.getElementById('hud-weather');
 const elGold = document.getElementById('hud-gold');
 const elBag = document.getElementById('hud-bag');
 const elDuraFill = document.getElementById('hud-dura-fill');
@@ -28,14 +29,20 @@ const btnSave = document.getElementById('btn-save');
 const btnDebug = document.getElementById('btn-debug');
 const elTownBadge = document.getElementById('btn-town-badge');
 const elToast = document.getElementById('toast-banner');
-
-// Netlify public-ready guard: hide debug tuning & test-gold button unless URL contains ?debug=1
-const IS_DEBUG_MODE = new URLSearchParams(window.location.search).get('debug') === '1';
-if (!IS_DEBUG_MODE && btnDebug) {
-  btnDebug.classList.add('hidden');
-}
 const startOverlay = document.getElementById('start-overlay');
 const btnStart = document.getElementById('start');
+
+// Strict Localhost-Only Debug Guard:
+// Production deployments (e.g. jade-abyss.netlify.app) NEVER mount debug cheats/full-map tools even with ?debug=1!
+const IS_LOCALHOST =
+  window.location.hostname === 'localhost' ||
+  window.location.hostname === '127.0.0.1' ||
+  window.location.hostname === '[::1]';
+const IS_DEBUG_MODE = IS_LOCALHOST && new URLSearchParams(window.location.search).get('debug') === '1';
+if (!IS_DEBUG_MODE) {
+  btnDebug?.remove();
+  document.getElementById('debug-panel')?.remove();
+}
 
 let toastTimer = null;
 function showToast(msg) {
@@ -48,15 +55,25 @@ function showToast(msg) {
 }
 
 const townUI = new TownUIController(sm, audio, {
+  enableDebug: IS_DEBUG_MODE,
   onSailOut: () => {
     sim.cancelCast();
-    sim.populateWater();
+    sim.populateWater({ rotateWeather: true });
     updateHud();
+    if (sim.weather) {
+      showToast(`${sim.weather.icon} 今日天色【${sim.weather.name}】：${sim.weather.hint}`);
+    }
   },
   onSelectWater: () => {
     sim.cancelCast();
-    sim.populateWater();
+    sim.populateWater({ rotateWeather: true });
     updateHud();
+  },
+  onSpawnBoss: () => sim.spawnApexShowcase(),
+  onCycleWeather: () => {
+    const w = sim.cycleWeather();
+    updateHud();
+    return w;
   },
   onToast: showToast,
 });
@@ -80,6 +97,9 @@ function updateHud() {
   const bagCap = sm.getBackpackGear().capacity;
 
   elWaterName.textContent = water.name;
+  if (elWeather && sim.weather) {
+    elWeather.textContent = `${sim.weather.icon}${sim.weather.name}`;
+  }
   elGold.textContent = `${s.gold} 文`;
   elBag.textContent = `${s.backpack.length}/${bagCap}`;
   elBag.classList.toggle('full', s.backpack.length >= bagCap);
@@ -97,7 +117,6 @@ function updateHud() {
 
   btnMute.textContent = s.muted ? '🔇' : '🔊';
 
-  // Render quick bait chips
   elBaitStrip.innerHTML = BAITS.map((b) => {
     const cnt = s.baits[b.id] || 0;
     const active = s.currentBaitId === b.id ? 'active' : '';
@@ -129,7 +148,7 @@ function updateActionButtons() {
   btnPrimary.classList.remove('phase-bite', 'phase-surge', 'phase-calm');
 
   if (ph === 'IDLE' || ph === 'RESULT') {
-    btnPrimary.textContent = '抛竿入水';
+    btnPrimary.textContent = sim.isDropInHotspot() ? '✨ 鱼窝抛竿！' : '抛竿入水';
     btnSubLeft.textContent = '山海鱼谱';
     btnSubLeft.dataset.mode = 'codex';
   } else if (ph === 'SINKING') {
@@ -149,6 +168,9 @@ function updateActionButtons() {
     if (sim.fishIntent === 'SURGE') {
       btnPrimary.textContent = '松手泄力！！';
       btnPrimary.classList.add('phase-surge');
+    } else if (sim.fishIntent === 'EXHAUSTED') {
+      btnPrimary.textContent = '✨ 按住双倍猛收！';
+      btnPrimary.classList.add('phase-calm');
     } else if (sim.fishIntent === 'TELEGRAPH') {
       btnPrimary.textContent = '准备松手…';
       btnPrimary.classList.add('phase-bite');
@@ -161,7 +183,13 @@ function updateActionButtons() {
   }
 }
 
-// ---- Unified Pointer / Touch / Keyboard Input ----
+// ---- Zero-Conflict 3C Input: Primary Dock Button + Canvas Sail/Hook-Steer + Keyboard ----
+function clientXToWorldX(clientX) {
+  const rect = canvas.getBoundingClientRect();
+  const norm = Math.max(0, Math.min(1, (clientX - rect.left) / Math.max(1, rect.width)));
+  return sim.cameraX + norm * STAGE_W;
+}
+
 function onPrimaryDown(e) {
   if (e) e.preventDefault();
   if (townUI.isOpen() || !startOverlay.classList.contains('hidden')) return;
@@ -173,18 +201,79 @@ function onPrimaryUp(e) {
 }
 
 btnPrimary.addEventListener('pointerdown', onPrimaryDown);
-window.addEventListener('pointerup', onPrimaryUp);
-window.addEventListener('pointercancel', onPrimaryUp);
 
-// Also allow tapping/holding directly on the water canvas for ultra-natural 1-hand play!
+// Canvas gesture router:
+// - IDLE / RESULT: click/drag smoothly sails the boat across the 2.2x wide water (NEVER accidental cast!)
+// - SINKING: drag steers the sinking hook left/right to dodge small fish & grab treasures; short tap (<10px) stops & jigs!
+// - HOVERING / BITE / FIGHT: direct press/hold acts as 1-thumb jig / hook-set / reel!
+let canvasPointerActive = false;
+let pointerDownPhase = null;
+let pointerStartX = 0;
+let pointerDragged = false;
+
 canvas.addEventListener('pointerdown', (e) => {
   if (townUI.isOpen() || !startOverlay.classList.contains('hidden')) return;
-  onPrimaryDown(e);
+  e.preventDefault();
+  audio.unlock();
+  canvasPointerActive = true;
+  pointerDownPhase = sim.phase;
+  pointerStartX = e.clientX;
+  pointerDragged = false;
+
+  if (sim.phase === 'IDLE' || sim.phase === 'RESULT') {
+    sim.setPointerWorldX(clientXToWorldX(e.clientX));
+  } else if (sim.phase === 'SINKING') {
+    sim.setPointerWorldX(clientXToWorldX(e.clientX));
+  } else {
+    sim.pressAction();
+  }
 });
 
-// Keyboard Spacebar fallback for desktop playtesting
+window.addEventListener('pointermove', (e) => {
+  if (!canvasPointerActive) return;
+  if (Math.abs(e.clientX - pointerStartX) > 10) {
+    pointerDragged = true;
+  }
+  if (sim.phase === 'IDLE' || sim.phase === 'RESULT' || sim.phase === 'SINKING') {
+    sim.setPointerWorldX(clientXToWorldX(e.clientX));
+  }
+});
+
+window.addEventListener('pointerup', (e) => {
+  if (canvasPointerActive) {
+    // Pure short tap on canvas while SINKING stops & jigs (while dragging steers hook cleanly)
+    if (pointerDownPhase === 'SINKING' && sim.phase === 'SINKING' && !pointerDragged) {
+      sim.pressAction();
+    }
+    canvasPointerActive = false;
+    pointerDownPhase = null;
+    sim.clearPointerSteer();
+  }
+  onPrimaryUp(e);
+});
+
+window.addEventListener('pointercancel', (e) => {
+  canvasPointerActive = false;
+  pointerDownPhase = null;
+  sim.clearPointerSteer();
+  onPrimaryUp(e);
+});
+
+// Keyboard support: Space = Cast/Jig/Reel, A/D or Left/Right = Sail Boat (IDLE) or Steer Hook (SINKING)
+const keysDown = new Set();
+function syncSteerKeys() {
+  const left = keysDown.has('ArrowLeft') || keysDown.has('KeyA');
+  const right = keysDown.has('ArrowRight') || keysDown.has('KeyD');
+  sim.setSteerKey(left && !right ? -1 : right && !left ? 1 : 0);
+}
+
 window.addEventListener('keydown', (e) => {
-  if (e.code === 'Space' && !e.repeat) {
+  if (e.code === 'ArrowLeft' || e.code === 'KeyA' || e.code === 'ArrowRight' || e.code === 'KeyD') {
+    if (!townUI.isOpen() && startOverlay.classList.contains('hidden')) {
+      keysDown.add(e.code);
+      syncSteerKeys();
+    }
+  } else if (e.code === 'Space' && !e.repeat) {
     if (!startOverlay.classList.contains('hidden')) {
       startOverlay.classList.add('hidden');
       audio.unlock();
@@ -196,7 +285,12 @@ window.addEventListener('keydown', (e) => {
     }
   }
 });
+
 window.addEventListener('keyup', (e) => {
+  if (keysDown.has(e.code)) {
+    keysDown.delete(e.code);
+    syncSteerKeys();
+  }
   if (e.code === 'Space') {
     sim.releaseAction();
   }
@@ -234,9 +328,19 @@ btnSave.addEventListener('click', () => {
   townUI.openSavePanel();
 });
 
-btnDebug.addEventListener('click', () => {
-  townUI.toggleDebug();
-});
+if (IS_DEBUG_MODE && btnDebug) {
+  btnDebug.addEventListener('click', () => {
+    townUI.toggleDebug();
+  });
+}
+
+if (elWeather) {
+  elWeather.addEventListener('click', () => {
+    if (sim.weather) {
+      showToast(`${sim.weather.icon} 当前【${sim.weather.name}】：${sim.weather.hint}`);
+    }
+  });
+}
 
 btnStart.addEventListener('click', () => {
   audio.unlock();
@@ -265,18 +369,24 @@ function loop(ts) {
 updateHud();
 requestAnimationFrame(loop);
 
-// ---- Deterministic Self-Test Hook (opengame-v2-game standard) ----
+// ---- Deterministic Self-Test Hook ----
 window.__omGame = {
-  getState: () => ({ phase: sim.phase, depth: sim.hookDepth, state: sm.state }),
+  getState: () => ({
+    phase: sim.phase,
+    depth: sim.hookDepth,
+    boatX: sim.boatX,
+    cameraX: sim.cameraX,
+    hotspotX: sim.hotspot.x,
+    state: sm.state,
+  }),
   runSelfTests: () => {
     const checks = {};
 
     checks.canvasDimensions = {
       pass: canvas.width === STAGE_W && canvas.height === STAGE_H,
-      detail: `${canvas.width}x${canvas.height}`,
+      detail: `${canvas.width}x${canvas.height}, worldW=${WORLD_W}`,
     };
 
-    // Test isolated state manager logic (no mutation of player's active run or localStorage)
     const testSm = new GameStateManager({ persist: false });
     testSm.state = {
       ...testSm.state,
@@ -293,7 +403,7 @@ window.__omGame = {
     };
 
     const sampleFish = getFishById('qingxi_carp');
-    const caught = testSm.addCatch(sampleFish, 2.5);
+    const caught = testSm.addCatch(sampleFish, 2.5, 9);
     const moveRes = testSm.moveToStorage(caught.catchItem.uid);
     const backRes = testSm.moveToBackpack(caught.catchItem.uid);
     const sellRes = testSm.sellCatch(caught.catchItem.uid, 'backpack');
@@ -302,13 +412,15 @@ window.__omGame = {
       detail: `earned=${sellRes.earned}`,
     };
 
-    // Test isolated fishing state machine transition without mutating live player run
-    const testSim = new FishingSimulation(testSm, {
+    const noopAudio = {
       unlock() {},
       playCast() {},
       playJig() {},
       playBite() {},
       playHookSet() {},
+      playPerfectHook() {},
+      playExhaustedCue() {},
+      playTreasure() {},
       playReelTick() {},
       playWarning() {},
       playSurge() {},
@@ -316,25 +428,39 @@ window.__omGame = {
       playSnap() {},
       playEscape() {},
       playCoin() {},
-    });
-    const prevPhase = testSim.phase;
+    };
+    const testSim = new FishingSimulation(testSm, noopAudio);
+    const startBoatX = testSim.boatX;
+    testSim.setSteerKey(1);
+    for (let i = 0; i < 10; i++) testSim.update(0.05);
+    const movedBoatOk = testSim.boatX > startBoatX + 40;
+    testSim.setSteerKey(0);
+
+    testSim.swimmers = []; // Keep deterministic steering test isolated from random bites
     testSim.castLine();
-    testSim.update(0.2);
-    const sankOk = testSim.phase === 'SINKING' && Number.isFinite(testSim.hookDepth) && testSim.hookDepth > 0;
+    const castX = testSim.hookX;
+    testSim.setSteerKey(-1);
+    for (let i = 0; i < 6; i++) testSim.update(0.05);
+    const steeredHookOk = testSim.phase === 'SINKING' && testSim.hookX < castX - 20;
+    testSim.setSteerKey(0);
+
     testSim.pressAction(); // hover
     const hoverOk = testSim.phase === 'HOVERING';
     testSim.cancelCast();
-    checks.fishingLoopTransitions = {
-      pass: sankOk && hoverOk && testSim.phase === 'IDLE',
-      detail: `prev=${prevPhase}, sank=${sankOk}, hover=${hoverOk}`,
+
+    checks.panoramicBoatAndHookSteer = {
+      pass: movedBoatOk && steeredHookOk && hoverOk && testSim.phase === 'IDLE',
+      detail: `boatMoved=${movedBoatOk}, hookSteered=${steeredHookOk}, hover=${hoverOk}`,
     };
 
     checks.noNaNPhysics = {
       pass:
         Number.isFinite(sim.hookDepth) &&
+        Number.isFinite(sim.boatX) &&
+        Number.isFinite(sim.cameraX) &&
         Number.isFinite(sim.fightProgress) &&
         Number.isFinite(sim.fightTension),
-      detail: `depth=${sim.hookDepth}, prog=${sim.fightProgress}, tens=${sim.fightTension}`,
+      detail: `boatX=${sim.boatX.toFixed(0)}, camX=${sim.cameraX.toFixed(0)}`,
     };
 
     checks.saveExportImport = {
@@ -350,12 +476,41 @@ window.__omGame = {
       pass: (() => {
         testSm.ensureDailyQuests({ silent: true });
         const has3 = testSm.state.dailyQuests.length === 3;
-        // Complete first 5-catch milestone trial in isolated state
         testSm.state.totalCaught = 5;
         const claim = testSm.claimMilestoneTrial('trial_first_5');
         return Boolean(has3 && claim.ok && testSm.state.anglerXp >= 15);
       })(),
       detail: `daily=${testSm.state.dailyQuests.length}, xp=${testSm.state.anglerXp}`,
+    };
+
+    checks.baitFilterAndSecretEcology = {
+      pass: (() => {
+        const minnow = getFishById('silver_minnow');
+        const glassKoi = getFishById('glass_koi');
+        const dragonBait = BAITS.find((b) => b.id === 'dragon_incense');
+        const wheatBait = BAITS.find((b) => b.id === 'wheat_bait');
+        const smallIgnoresBig = testSim.getBaitAttraction(dragonBait, minnow) === 0;
+        const secretPickiness =
+          testSim.getBaitAttraction(wheatBait, glassKoi) < 0.05 &&
+          testSim.getBaitAttraction(dragonBait, glassKoi) > 1.5;
+        return Boolean(glassKoi && smallIgnoresBig && secretPickiness);
+      })(),
+      detail: 'big-bait-filters-small & secret-picky',
+    };
+
+    checks.hiddenEscapeTimer = {
+      pass: (() => {
+        testSim.activeSwimmer = testSim.makeSwimmer(getFishById('glass_koi'), true);
+        testSim.biteElapsed = 1.0;
+        testSim.startFight();
+        const limit = testSim.fightTimeLimitSec;
+        testSim.fightDuration = limit + 0.1;
+        testSim.updateFight(0.05);
+        const escapedByTimeout = testSim.phase === 'RESULT' && testSim.lastResult?.reason === 'TIMEOUT';
+        testSim.phase = 'IDLE';
+        return Boolean(limit > 14 && limit < 18 && escapedByTimeout);
+      })(),
+      detail: 'secret-hidden-timeout-escape',
     };
 
     return checks;

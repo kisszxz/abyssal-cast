@@ -38,6 +38,8 @@ export const NPCS = [
       'frost_white_whale',
       'crimson_mosasaur',
       'xuanwu_beast',
+      'crimson_arowana',
+      'abyssal_chimaera',
     ],
     greeting: '“鱼线如弦，紧则断，松则脱。挑根称手的竿子再去深渊吧。”',
     chats: [
@@ -68,6 +70,9 @@ export const NPCS = [
       'arctic_char',
       'starlight_dace',
       'kunpeng_beast',
+      'glass_koi',
+      'firefly_silk_loach',
+      'leafy_seadragon',
     ],
     greeting: '“香麦饵、海灵鲜虾到太古星辰圣饵都在这儿，鲜鱼也照市价全收哦。”',
     chats: [
@@ -98,6 +103,8 @@ export const NPCS = [
       'crimson_coelacanth',
       'kunpeng_beast',
       'xuanwu_beast',
+      'aurora_manta',
+      'astral_kun_spirit',
     ],
     greeting: '“七片山海已全画在舆图上！造更强的船就能逐一驱散迷雾，一路开进太古归墟！”',
     chats: [

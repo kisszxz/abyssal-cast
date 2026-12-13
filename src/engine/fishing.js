@@ -1,16 +1,40 @@
 import { tuning } from '../config/tuning.js';
 import { getFishByWater } from '../config/fish.js';
+import { getBaitById } from '../config/items.js';
+import { pickRandomWeather, WEATHERS } from '../config/weather.js';
 
 export const STAGE_W = 720;
 export const STAGE_H = 1280;
+export const WORLD_W = 1600; // 2.22x wide panoramic Guofeng water scroll!
 export const WATER_SURFACE_Y = 340;
 export const WATER_BOTTOM_Y = 980;
-export const HOOK_X = STAGE_W * 0.56;
+export const HOOK_X = WORLD_W * 0.5;
 
 export function depthToY(depthM, maxDepthM) {
   const ratio = Math.max(0, Math.min(1, depthM / Math.max(1, maxDepthM)));
   return WATER_SURFACE_Y + 22 + ratio * (WATER_BOTTOM_Y - WATER_SURFACE_Y - 46);
 }
+
+// Per-water treasure gold scale
+const TREASURE_GOLD = {
+  qingxi: [18, 36],
+  luhua: [35, 68],
+  shanhu: [68, 125],
+  chenchuan: [110, 210],
+  bingyuan: [180, 320],
+  rongyan: [280, 480],
+  guixu: [450, 780],
+};
+
+const TREASURE_BAIT = {
+  qingxi: 'worm_bait',
+  luhua: 'shrimp_bait',
+  shanhu: 'spirit_bait',
+  chenchuan: 'spirit_bait',
+  bingyuan: 'dragon_incense',
+  rongyan: 'dragon_incense',
+  guixu: 'mythic_elixir',
+};
 
 export class FishingSimulation {
   constructor(stateManager, audio) {
@@ -18,34 +42,64 @@ export class FishingSimulation {
     this.audio = audio;
 
     this.phase = 'IDLE'; // IDLE | SINKING | HOVERING | BITE | FIGHT | RESULT
+
+    // Panoramic Boat & Camera
+    this.boatX = WORLD_W * 0.5;
+    this.boatVx = 0;
+    this.boatDir = 1; // 1 = facing right, -1 = facing left
+    this.boatTargetX = null; // pointer target in world X during IDLE
+    this.steerKeyDir = 0;    // -1 | 0 | 1 from keyboard A/D or arrows
+    this.hookSteerTargetX = null; // pointer world X while SINKING
+    this.hasMovedBoatEver = false;
+    this.cameraX = Math.max(0, Math.min(WORLD_W - STAGE_W, this.boatX - STAGE_W * 0.5));
+
+    // Hook state (world coordinates)
     this.hookDepth = 0;
-    this.hookX = HOOK_X;
+    this.hookCastX = this.getCastDropX();
+    this.hookX = this.hookCastX;
     this.hookSway = 0;
     this.weedTangled = false;
+    this.inHotspotCast = false;
 
     this.holdingInput = false;
     this.time = 0;
+    this.castsThisSession = 0;
+    this.weather = WEATHERS[0];
 
+    // Fish silhouettes, glowing Hotspot (灵泉鱼窝), & Underwater Treasures (沉水奇遇)
     this.swimmers = [];
+    this.treasures = [];
+    this.hotspot = { x: WORLD_W * 0.68, radius: 98, ttl: 45 };
+    this.weedGaps = [520, 1090]; // Clear channels through weed belt in Luhua
+    this.thermalVents = [340, 820, 1280]; // Localized thermal columns in Rongyan
+
     this.activeSwimmer = null;
     this.biteTimer = 0;
+    this.biteElapsed = 0;
 
-    // Fight state (light N1)
+    // Fight state (light N1 + Perfect Hook + Exhausted Counter-Attack)
     this.fightFish = null;
     this.fightWeight = 1;
     this.fightStartDepth = 0;
     this.fightProgress = 34;
     this.fightTension = 18;
-    this.fishIntent = 'CALM';
+    this.fishIntent = 'CALM'; // CALM | TELEGRAPH | SURGE | EXHAUSTED
     this.intentTimer = 1.6;
     this.fightDuration = 0;
+    this.fightTimeLimitSec = 24;
+    this.looseHookWarned = false;
+    this.didFeintThisCycle = false;
     this.reelClickCooldown = 0;
+    this.lastStandTriggered = false;
+    this.heartbeatCooldown = 0;
 
     this.lastResult = null;
     this.resultTimer = 0;
 
+    // Juice, Particles & Floating Callouts
     this.particles = [];
     this.ripples = [];
+    this.popups = []; // [{ x, y, text, color, life, maxLife }]
     this.shakeTime = 0;
     this.shakeMag = 0;
     this.hitStop = 0;
@@ -57,49 +111,138 @@ export class FishingSimulation {
     this.populateWater();
   }
 
-  populateWater() {
+  getCastDropX() {
+    return Math.max(55, Math.min(WORLD_W - 55, this.boatX + this.boatDir * 145));
+  }
+
+  isDropInHotspot(x = this.getCastDropX()) {
+    return Math.abs(x - this.hotspot.x) <= this.hotspot.radius;
+  }
+
+  respawnHotspot(avoidX = null) {
+    let x = 250 + Math.random() * (WORLD_W - 500);
+    if (avoidX !== null) {
+      for (let tries = 0; tries < 6 && Math.abs(x - avoidX) < 320; tries++) {
+        x = 250 + Math.random() * (WORLD_W - 500);
+      }
+    }
+    this.hotspot = { x, radius: 98, ttl: 44 + Math.random() * 16 };
+  }
+
+  getBaitAttraction(bait, sp) {
+    const matrix = bait.attractByRarity || {};
+    let base = matrix[sp.rarity] ?? 1.0;
+    if (base <= 0) return 0; // Big/high-tier bait completely filters out tiny common fish!
+    if (sp.preferredBaits?.includes(bait.id)) {
+      base *= 1.3;
+    }
+    return base;
+  }
+
+  populateWater({ rotateWeather = false } = {}) {
+    if (rotateWeather) {
+      this.weather = pickRandomWeather(this.weather?.id);
+    } else if (!this.weather) {
+      this.weather = WEATHERS[0];
+    }
     const water = this.sm.getCurrentWater();
     const speciesList = getFishByWater(water.id);
     this.swimmers = [];
-    const count = 10;
+    const count = 18;
     for (let i = 0; i < count; i++) {
       this.swimmers.push(this.spawnSwimmer(speciesList, true));
     }
+    this.respawnHotspot();
     this.ensureBossChance(speciesList);
+    this.populateTreasures();
+  }
+
+  populateTreasures() {
+    const water = this.sm.getCurrentWater();
+    this.treasures = [];
+    const count = 4;
+    for (let i = 0; i < count; i++) {
+      this.treasures.push(this.makeTreasure(water, true));
+    }
+  }
+
+  makeTreasure(water, spreadX = false) {
+    const r = Math.random();
+    const kind = r < 0.5 ? 'coin' : r < 0.78 ? 'silk' : 'chest';
+    const minD = water.maxDepth * 0.24;
+    const maxD = water.maxDepth * 0.86;
+    return {
+      id: Math.random().toString(36).slice(2),
+      kind, // 'coin' (沉水钱袋) | 'silk' (浮水灵丝 +耐久) | 'chest' (沉水古匣 +高级饵/铜钱)
+      x: spreadX ? 140 + Math.random() * (WORLD_W - 280) : Math.random() < 0.5 ? 120 : WORLD_W - 120,
+      depth: minD + Math.random() * (maxD - minD),
+      vx: (Math.random() < 0.5 ? 1 : -1) * (10 + Math.random() * 14),
+      bobPhase: Math.random() * Math.PI * 2,
+    };
   }
 
   ensureBossChance(speciesList) {
-    const bosses = speciesList.filter((s) => s.rarity === 'boss' || s.rarity === 'mythic');
-    if (bosses.length === 0) return;
-    const hasBoss = this.swimmers.some((sw) => sw.species.rarity === 'boss' || sw.species.rarity === 'mythic');
-    if (hasBoss) return;
     const bait = this.sm.getCurrentBait();
-    const rareMul = 1 + (this.sm.getAnglerRank().current.rareBonus || 0);
-    const chance = Math.min(0.9, 0.24 * bait.bossBonus * rareMul);
-    if (Math.random() < chance) {
-      const picked = bosses[Math.floor(Math.random() * bosses.length)];
-      this.swimmers[this.swimmers.length - 1] = this.makeSwimmer(picked, true);
+    const rank = this.sm.getAnglerRank().current;
+    const wth = this.weather || WEATHERS[0];
+    const hotspotMul = this.inHotspotCast ? 1.45 : 1.0;
+
+    // 1. Boss / Mythic presence check
+    const bosses = speciesList.filter((s) => s.rarity === 'boss' || s.rarity === 'mythic');
+    const hasBoss = this.swimmers.some((sw) => sw.species.rarity === 'boss' || sw.species.rarity === 'mythic');
+    if (bosses.length > 0 && !hasBoss) {
+      const chance = Math.min(0.9, 0.24 * bait.bossBonus * (1 + (rank.rareBonus || 0)) * wth.bossMul * hotspotMul);
+      if (Math.random() < chance) {
+        const picked = bosses[Math.floor(Math.random() * bosses.length)];
+        const bossSw = this.makeSwimmer(picked, true);
+        bossSw.x = Math.max(120, Math.min(WORLD_W - 120, this.hotspot.x + (Math.random() - 0.5) * 260));
+        this.swimmers[this.swimmers.length - 1] = bossSw;
+      }
+    }
+
+    // 2. Ultra-Rare「秘珍」(secret) check — strictly rarer than Boss, boosted by Angler Rank + Night weather + High Bait!
+    const secrets = speciesList.filter((s) => s.rarity === 'secret');
+    const hasSecret = this.swimmers.some((sw) => sw.species.rarity === 'secret');
+    if (secrets.length > 0 && !hasSecret) {
+      const secretChance = Math.min(
+        0.42,
+        0.055 * (bait.secretBonus || 0.5) * (1 + (rank.secretBonus || 0)) * wth.secretMul * hotspotMul
+      );
+      if (Math.random() < secretChance) {
+        const secSp = secrets[0];
+        const secSw = this.makeSwimmer(secSp, true);
+        secSw.x = Math.max(120, Math.min(WORLD_W - 120, this.hotspot.x + (Math.random() - 0.5) * 320));
+        this.swimmers[this.swimmers.length - 2] = secSw;
+      }
     }
   }
 
   spawnSwimmer(speciesList, randomX = false) {
     const bait = this.sm.getCurrentBait();
-    const rareMul = 1 + (this.sm.getAnglerRank().current.rareBonus || 0);
+    const rank = this.sm.getAnglerRank().current;
+    const wth = this.weather || WEATHERS[0];
+    const rareMul = (1 + (rank.rareBonus || 0)) * wth.rareMul;
+    const bossMul = (1 + (rank.rareBonus || 0)) * wth.bossMul;
+    const secretMul = (1 + (rank.secretBonus || 0)) * wth.secretMul;
+    const commonKeep = Math.max(0.45, 1 - (rank.commonTrim || 0)); // High angler rank trims small common fish!
+    const hotspotMul = this.inHotspotCast ? 1.38 : 1.0;
+
     const weighted = [];
     for (const sp of speciesList) {
-      let w =
-        sp.rarity === 'common'
-          ? 38
-          : sp.rarity === 'uncommon'
-            ? 24
-            : sp.rarity === 'rare'
-              ? 12
-              : sp.rarity === 'boss'
-                ? 4
-                : 3;
-      if (sp.rarity === 'rare') w *= bait.rarityBonus * rareMul;
-      if (sp.rarity === 'boss' || sp.rarity === 'mythic') w *= bait.bossBonus * rareMul;
-      weighted.push({ sp, w });
+      let w = 10;
+      if (sp.rarity === 'common') {
+        w = 40 * commonKeep;
+      } else if (sp.rarity === 'uncommon') {
+        w = 24 * wth.rareMul;
+      } else if (sp.rarity === 'rare') {
+        w = 11 * bait.rarityBonus * rareMul * hotspotMul;
+      } else if (sp.rarity === 'boss' || sp.rarity === 'mythic') {
+        w = 3.8 * bait.bossBonus * bossMul * hotspotMul;
+      } else if (sp.rarity === 'secret') {
+        // Strictly lower base spawn weight than Boss!
+        w = 1.05 * (bait.secretBonus || 0.5) * secretMul * hotspotMul;
+      }
+      weighted.push({ sp, w: Math.max(0.1, w) });
     }
     const total = weighted.reduce((acc, item) => acc + item.w, 0);
     let r = Math.random() * total;
@@ -114,10 +257,34 @@ export class FishingSimulation {
     return this.makeSwimmer(picked, randomX);
   }
 
+  spawnApexShowcase() {
+    const water = this.sm.getCurrentWater();
+    const list = getFishByWater(water.id);
+    const apexList = list.filter((f) => f.rarity === 'boss' || f.rarity === 'mythic' || f.rarity === 'secret');
+    if (apexList.length === 0) return [];
+    const spawnedNames = [];
+    apexList.forEach((sp, idx) => {
+      const sw = this.makeSwimmer(sp, true);
+      // Place them right near the boat's drop point in clear view!
+      sw.x = Math.max(120, Math.min(WORLD_W - 120, this.getCastDropX() + (idx - 0.5) * 140));
+      sw.depth = sp.minDepth + (sp.maxDepth - sp.minDepth) * 0.45;
+      sw.dir = idx % 2 === 0 ? 1 : -1;
+      this.swimmers[this.swimmers.length - 1 - idx] = sw;
+      spawnedNames.push(sp.name);
+    });
+    return spawnedNames;
+  }
+
+  cycleWeather() {
+    const idx = WEATHERS.findIndex((w) => w.id === this.weather?.id);
+    this.weather = WEATHERS[(idx + 1) % WEATHERS.length];
+    return this.weather;
+  }
+
   makeSwimmer(species, randomX = false) {
     const dir = Math.random() < 0.5 ? 1 : -1;
     const depth = species.minDepth + Math.random() * (species.maxDepth - species.minDepth);
-    const x = randomX ? 90 + Math.random() * (STAGE_W - 180) : dir === 1 ? -80 : STAGE_W + 80;
+    const x = randomX ? 90 + Math.random() * (WORLD_W - 180) : dir === 1 ? -90 : WORLD_W + 90;
     return {
       id: Math.random().toString(36).slice(2),
       species,
@@ -131,7 +298,31 @@ export class FishingSimulation {
     };
   }
 
-  // ---- Input Actions ----
+  // ---- Boat & Hook Steering Inputs (Zero-conflict 3C!) ----
+  setSteerKey(dir) {
+    this.steerKeyDir = dir; // -1, 0, 1
+    if (dir !== 0 && (this.phase === 'IDLE' || this.phase === 'RESULT')) {
+      this.boatTargetX = null;
+      this.hasMovedBoatEver = true;
+    }
+  }
+
+  setPointerWorldX(worldX) {
+    if (this.phase === 'IDLE' || this.phase === 'RESULT') {
+      // Sailing toward tapped/dragged spot (account for rod offset so drop point lands right where user pointed!)
+      const desiredDir = worldX >= this.boatX ? 1 : -1;
+      this.boatTargetX = Math.max(150, Math.min(WORLD_W - 150, worldX - desiredDir * 95));
+      this.hasMovedBoatEver = true;
+    } else if (this.phase === 'SINKING') {
+      this.hookSteerTargetX = worldX;
+    }
+  }
+
+  clearPointerSteer() {
+    this.hookSteerTargetX = null;
+  }
+
+  // ---- Primary Action (Cast / Jig / Hook / Reel) ----
   pressAction() {
     this.audio.unlock();
     this.holdingInput = true;
@@ -143,17 +334,16 @@ export class FishingSimulation {
       this.castLine();
     } else if (this.phase === 'SINKING') {
       this.phase = 'HOVERING';
+      this.hookSteerTargetX = null;
       if (this.weedTangled) {
         this.weedTangled = false;
         this.onToast?.('轻抖脱草！鱼钩已挣脱缠草层');
       }
       this.hookDepth = Math.max(1.2, this.hookDepth - liftM);
-      this.hookX += (HOOK_X - this.hookX) * 0.45; // Re-center against sea current
       this.spawnRipple(this.hookX, depthToY(this.hookDepth, water.maxDepth), '#bfeae0', 46);
       this.audio.playJig();
     } else if (this.phase === 'HOVERING') {
       this.hookDepth = Math.max(1.2, this.hookDepth - liftM);
-      this.hookX += (HOOK_X - this.hookX) * 0.45;
       this.spawnRipple(this.hookX, depthToY(this.hookDepth, water.maxDepth), '#d8f3dc', 54);
       this.audio.playJig();
     } else if (this.phase === 'BITE') {
@@ -175,7 +365,7 @@ export class FishingSimulation {
     if (this.phase === 'SINKING' || this.phase === 'HOVERING' || this.phase === 'BITE') {
       this.phase = 'IDLE';
       this.hookDepth = 0;
-      this.hookX = HOOK_X;
+      this.hookSteerTargetX = null;
       this.weedTangled = false;
       this.activeSwimmer = null;
       this.holdingInput = false;
@@ -189,17 +379,27 @@ export class FishingSimulation {
     }
 
     this.phase = 'SINKING';
+    this.castsThisSession += 1;
+    this.boatTargetX = null;
+    this.boatVx = 0;
     this.hookDepth = 0.5;
-    this.hookX = HOOK_X;
+    this.hookCastX = this.getCastDropX();
+    this.hookX = this.hookCastX;
+    this.hookSteerTargetX = null;
     this.weedTangled = false;
     this.activeSwimmer = null;
     this.lastResult = null;
+    this.inHotspotCast = this.isDropInHotspot(this.hookCastX);
 
     const water = this.sm.getCurrentWater();
     this.ensureBossChance(getFishByWater(water.id));
 
+    if (this.inHotspotCast) {
+      this.spawnPopup(this.hookX, WATER_SURFACE_Y - 34, '✨ 落入灵泉鱼窝！稀有率+45%', '#ffe294');
+    }
+
     this.spawnSplash(this.hookX, WATER_SURFACE_Y, 12);
-    this.spawnRipple(this.hookX, WATER_SURFACE_Y, '#eef5ee', 64);
+    this.spawnRipple(this.hookX, WATER_SURFACE_Y, this.inHotspotCast ? '#f5d276' : '#eef5ee', 66);
     this.audio.playCast();
   }
 
@@ -209,21 +409,52 @@ export class FishingSimulation {
       return;
     }
     const sp = this.activeSwimmer.species;
+    const rar = sp.rarity;
     const weight = sp.minWeight + Math.random() * (sp.maxWeight - sp.minWeight);
+    const isPerfect = this.biteElapsed <= tuning.perfectBiteSec;
+
+    // Tiered start progress, perfect-hook bonus, & hidden escape time limit (never shown as raw seconds!)
+    const tierCfg =
+      rar === 'secret'
+        ? { start: 15, perfect: 8, limit: 15 + Math.random() * 2.2 }
+        : rar === 'mythic'
+          ? { start: 16, perfect: 9, limit: 25 + Math.random() * 2.5 }
+          : rar === 'boss'
+            ? { start: 16, perfect: 9, limit: 22 + Math.random() * 2.5 }
+            : rar === 'rare'
+              ? { start: 21, perfect: 10, limit: 18 + Math.random() * 2.0 }
+              : rar === 'uncommon'
+                ? { start: 23, perfect: 10, limit: 19 + Math.random() * 2.0 }
+                : { start: 28, perfect: tuning.perfectBiteBonus, limit: 26 };
 
     this.phase = 'FIGHT';
     this.fightFish = sp;
     this.fightWeight = Number(weight.toFixed(2));
     this.fightStartDepth = this.hookDepth;
-    this.fightProgress = 34;
-    this.fightTension = 18;
+    this.fightProgress = isPerfect ? tierCfg.start + tierCfg.perfect : tierCfg.start;
+    this.fightTension = 16;
     this.fishIntent = 'CALM';
-    this.intentTimer = 1.05 + Math.random() * 0.85;
+    this.intentTimer = rar === 'common' ? 1.2 + Math.random() * 0.8 : 0.9 + Math.random() * 0.7;
     this.fightDuration = 0;
-    this.hitStop = 0.06;
-    this.triggerShake(6, 0.16);
-    this.spawnSplash(this.hookX, depthToY(this.hookDepth, this.sm.getCurrentWater().maxDepth), 16);
-    this.audio.playHookSet();
+    this.fightTimeLimitSec = tierCfg.limit;
+    this.looseHookWarned = false;
+    this.didFeintThisCycle = false;
+    this.lastStandTriggered = false;
+    this.heartbeatCooldown = 0;
+
+    const hookY = depthToY(this.hookDepth, this.sm.getCurrentWater().maxDepth);
+    if (isPerfect) {
+      this.hitStop = 0.095;
+      this.triggerShake(9, 0.22);
+      this.spawnPopup(this.hookX, hookY - 46, `⚡ 神速刺鱼！进度 +${tierCfg.perfect}%`, '#ffe082');
+      this.spawnRipple(this.hookX, hookY, '#ffe082', 95);
+      this.audio.playPerfectHook();
+    } else {
+      this.hitStop = 0.055;
+      this.triggerShake(6, 0.16);
+      this.audio.playHookSet();
+    }
+    this.spawnSplash(this.hookX, hookY, 16);
   }
 
   update(rawDt) {
@@ -238,64 +469,97 @@ export class FishingSimulation {
       this.shakeTime = Math.max(0, this.shakeTime - dt);
     }
 
+    // Hotspot rotation timer
+    this.hotspot.ttl -= dt;
+    if (this.hotspot.ttl <= 0 && this.phase === 'IDLE') {
+      this.respawnHotspot(this.hotspot.x);
+    }
+
+    this.updateBoat(dt);
     this.updateParticles(dt);
+    this.updateTreasures(dt);
     this.updateSwimmers(dt);
 
     const water = this.sm.getCurrentWater();
     const mech = water.mechanics || {};
     const maxReachable = this.sm.getMaxReachableDepth();
     const bait = this.sm.getCurrentBait();
-    // Scale sink speed proportionally so 120m abyss takes ~5-7s, never tedious!
     const depthSpeedScale = 1 + (water.maxDepth - 24) * 0.022;
 
     if (this.phase === 'SINKING') {
       let sinkRate = tuning.sinkSpeedMps * depthSpeedScale * bait.sinkMul;
 
+      // Localized weed belt in Luhua: sail to a weedGap to drop straight through!
       if (mech.hasWeeds && mech.weedZone) {
-        if (this.hookDepth >= mech.weedZone.minM && this.hookDepth <= mech.weedZone.maxM) {
+        const inGap = this.weedGaps.some((gx) => Math.abs(this.hookX - gx) < 88);
+        if (!inGap && this.hookDepth >= mech.weedZone.minM && this.hookDepth <= mech.weedZone.maxM) {
           this.weedTangled = true;
           sinkRate *= 0.35;
-        } else if (this.hookDepth > mech.weedZone.maxM) {
+        } else if (this.hookDepth > mech.weedZone.maxM || inGap) {
           this.weedTangled = false;
         }
       }
 
-      // Volcanic thermal updraft resists light baits in deep layer
-      if (mech.thermalUpdraft && this.hookDepth > water.maxDepth * 0.45) {
-        sinkRate = Math.max(1.2, sinkRate - mech.thermalUpdraft * (1.35 / Math.max(0.8, bait.sinkMul)));
-        if (Math.random() < 0.25) {
-          this.spawnBubble(this.hookX, depthToY(this.hookDepth, water.maxDepth));
+      // Localized volcanic thermal columns in Rongyan
+      if (mech.thermalUpdraft && this.hookDepth > water.maxDepth * 0.42) {
+        const inVent = this.thermalVents.some((vx) => Math.abs(this.hookX - vx) < 84);
+        if (inVent) {
+          sinkRate = Math.max(1.0, sinkRate - mech.thermalUpdraft * (1.45 / Math.max(0.8, bait.sinkMul)));
+          if (Math.random() < 0.35) {
+            this.spawnBubble(this.hookX, depthToY(this.hookDepth, water.maxDepth));
+          }
         }
       }
 
-      // Sea current gently drifts hook horizontally
+      // Sea current drift
       if (mech.currentStrength && this.hookDepth > water.maxDepth * 0.2) {
         const drift = Math.sin(this.time * 0.85) * mech.currentStrength * dt;
-        this.hookX = Math.max(130, Math.min(STAGE_W - 110, this.hookX + drift));
+        this.hookX += drift;
       }
 
+      // Active 1-thumb hook steering during SINKING (dodge shallow fish & grab treasures!)
+      const steerSpeed = tuning.hookSteerSpeedPx;
+      const minX = Math.max(60, this.hookCastX - tuning.hookSteerMaxOffsetPx);
+      const maxX = Math.min(WORLD_W - 60, this.hookCastX + tuning.hookSteerMaxOffsetPx);
+      if (this.steerKeyDir !== 0) {
+        this.hookX += this.steerKeyDir * steerSpeed * dt;
+      } else if (this.hookSteerTargetX !== null) {
+        const clampedTarget = Math.max(minX, Math.min(maxX, this.hookSteerTargetX));
+        const dx = clampedTarget - this.hookX;
+        if (Math.abs(dx) > 3) {
+          this.hookX += Math.sign(dx) * Math.min(Math.abs(dx), steerSpeed * 1.15 * dt);
+        }
+      }
+      this.hookX = Math.max(minX, Math.min(maxX, this.hookX));
+
       this.hookDepth += sinkRate * dt;
-      this.hookSway = Math.sin(this.time * 3.2) * 8;
+      this.hookSway = Math.sin(this.time * 3.2) * 6;
+
+      this.checkTreasurePickup();
 
       if (this.hookDepth >= maxReachable) {
         this.hookDepth = maxReachable;
         this.phase = 'HOVERING';
+        this.hookSteerTargetX = null;
       }
       this.checkAttractAndBite(dt);
     } else if (this.phase === 'HOVERING') {
       let driftM = tuning.hoverDriftMps * depthSpeedScale;
-      if (mech.thermalUpdraft && this.hookDepth > water.maxDepth * 0.48) {
-        driftM = -0.65; // Thermal vent buoys the hook gently upward!
+      if (mech.thermalUpdraft && this.hookDepth > water.maxDepth * 0.45) {
+        const inVent = this.thermalVents.some((vx) => Math.abs(this.hookX - vx) < 84);
+        if (inVent) driftM = -0.7;
       }
       if (mech.currentStrength) {
-        const driftX = Math.sin(this.time * 0.85) * mech.currentStrength * 0.65 * dt;
-        this.hookX = Math.max(130, Math.min(STAGE_W - 110, this.hookX + driftX));
+        const driftX = Math.sin(this.time * 0.85) * mech.currentStrength * 0.55 * dt;
+        this.hookX = Math.max(60, Math.min(WORLD_W - 60, this.hookX + driftX));
       }
       this.hookDepth = Math.max(1.2, Math.min(maxReachable, this.hookDepth + driftM * dt));
-      this.hookSway = Math.sin(this.time * 2.4) * 10;
+      this.hookSway = Math.sin(this.time * 2.4) * 9;
+      this.checkTreasurePickup();
       this.checkAttractAndBite(dt);
     } else if (this.phase === 'BITE') {
       this.biteTimer -= dt;
+      this.biteElapsed += dt;
       this.hookSway = Math.sin(this.time * 28) * 14;
       if (this.biteTimer <= 0) {
         if (this.activeSwimmer) {
@@ -314,6 +578,112 @@ export class FishingSimulation {
         this.phase = 'IDLE';
       }
     }
+
+    // Smooth camera tracking across 2.22x panoramic water
+    const focusX =
+      this.phase === 'IDLE' || this.phase === 'RESULT'
+        ? this.boatX + this.boatDir * 68
+        : this.hookX;
+    const targetCam = Math.max(0, Math.min(WORLD_W - STAGE_W, focusX - STAGE_W * 0.5));
+    this.cameraX += (targetCam - this.cameraX) * Math.min(1, dt * 5.8);
+  }
+
+  updateBoat(dt) {
+    if (this.phase !== 'IDLE' && this.phase !== 'RESULT') {
+      this.boatVx *= Math.max(0, 1 - dt * 8);
+      return;
+    }
+
+    const maxSpd = tuning.boatBaseSpeedPx + this.sm.state.boatLevel * 20;
+    let desiredVx = 0;
+
+    if (this.steerKeyDir !== 0) {
+      desiredVx = this.steerKeyDir * maxSpd;
+      this.boatDir = this.steerKeyDir;
+    } else if (this.boatTargetX !== null) {
+      const dx = this.boatTargetX - this.boatX;
+      if (Math.abs(dx) < 8) {
+        this.boatTargetX = null;
+        desiredVx = 0;
+      } else {
+        this.boatDir = dx >= 0 ? 1 : -1;
+        desiredVx = Math.sign(dx) * Math.min(maxSpd, Math.abs(dx) * 3.8);
+      }
+    }
+
+    // Smooth water inertia
+    this.boatVx += (desiredVx - this.boatVx) * Math.min(1, dt * 7.5);
+    this.boatX = Math.max(140, Math.min(WORLD_W - 140, this.boatX + this.boatVx * dt));
+
+    // Wake ripples behind moving boat
+    if (Math.abs(this.boatVx) > 35 && Math.random() < dt * 7) {
+      this.spawnRipple(this.boatX - this.boatDir * 72, WATER_SURFACE_Y + 6, 'rgba(230,245,240,0.65)', 36);
+    }
+  }
+
+  updateTreasures(dt) {
+    const water = this.sm.getCurrentWater();
+    for (const tr of this.treasures) {
+      tr.x += tr.vx * dt;
+      tr.bobPhase += dt * 2.2;
+      if (tr.x < 90) {
+        tr.x = 90;
+        tr.vx = Math.abs(tr.vx);
+      } else if (tr.x > WORLD_W - 90) {
+        tr.x = WORLD_W - 90;
+        tr.vx = -Math.abs(tr.vx);
+      }
+    }
+    void water;
+  }
+
+  checkTreasurePickup() {
+    const water = this.sm.getCurrentWater();
+    const hy = depthToY(this.hookDepth, water.maxDepth);
+
+    for (let i = 0; i < this.treasures.length; i++) {
+      const tr = this.treasures[i];
+      const ty = depthToY(tr.depth, water.maxDepth) + Math.sin(tr.bobPhase) * 6;
+      const dist = Math.hypot(this.hookX - tr.x, hy - ty);
+      if (dist <= 38) {
+        this.collectTreasure(tr, i, ty);
+        break;
+      }
+    }
+  }
+
+  collectTreasure(tr, index, ty) {
+    const water = this.sm.getCurrentWater();
+    const [minG, maxG] = TREASURE_GOLD[water.id] || [18, 36];
+
+    if (tr.kind === 'coin') {
+      const gain = Math.round(minG + Math.random() * (maxG - minG));
+      this.sm.state.gold += gain;
+      this.sm.emit();
+      this.spawnPopup(tr.x, ty - 18, `🪙 沉水钱袋 +${gain} 文`, '#ffe082');
+    } else if (tr.kind === 'silk') {
+      const maxD = this.sm.getMaxDurability();
+      const before = this.sm.state.durability;
+      this.sm.state.durability = Math.min(maxD, before + 18);
+      const actual = this.sm.state.durability - before;
+      this.sm.emit();
+      this.spawnPopup(tr.x, ty - 18, actual > 0 ? `🧵 浮水灵丝 耐久+${actual}` : `🧵 浮水灵丝 +${minG} 文`, '#8ef0dd');
+      if (actual === 0) {
+        this.sm.state.gold += minG;
+        this.sm.emit();
+      }
+    } else {
+      const baitId = TREASURE_BAIT[water.id] || 'spirit_bait';
+      const bait = getBaitById(baitId);
+      this.sm.state.baits[baitId] = (this.sm.state.baits[baitId] || 0) + 1;
+      this.sm.emit();
+      this.spawnPopup(tr.x, ty - 18, `🎁 古玉秘匣 · ${bait.name}×1`, '#f2c15a');
+    }
+
+    this.spawnRipple(tr.x, ty, '#ffe082', 64);
+    this.audio.playTreasure();
+    // Respawn a fresh treasure elsewhere
+    this.treasures[index] = this.makeTreasure(water, true);
   }
 
   updateSwimmers(dt) {
@@ -326,9 +696,11 @@ export class FishingSimulation {
     for (let i = 0; i < this.swimmers.length; i++) {
       const sw = this.swimmers[i];
       if (this.phase === 'FIGHT' && sw === this.activeSwimmer) {
-        sw.x = this.hookX + Math.sin(this.time * (this.fishIntent === 'SURGE' ? 22 : 9)) * (this.fishIntent === 'SURGE' ? 30 : 12);
+        const amp = this.fishIntent === 'SURGE' ? 30 : this.fishIntent === 'EXHAUSTED' ? 5 : 12;
+        const freq = this.fishIntent === 'SURGE' ? 22 : this.fishIntent === 'EXHAUSTED' ? 4 : 9;
+        sw.x = this.hookX + Math.sin(this.time * freq) * amp;
         sw.depth = this.hookDepth;
-        sw.tailPhase += dt * (this.fishIntent === 'SURGE' ? 24 : 11);
+        sw.tailPhase += dt * (this.fishIntent === 'SURGE' ? 24 : this.fishIntent === 'EXHAUSTED' ? 5 : 11);
         continue;
       }
 
@@ -336,20 +708,28 @@ export class FishingSimulation {
       if (sw.spooked > 0) sw.spooked = Math.max(0, sw.spooked - dt);
 
       if (hookActive && sw.spooked <= 0) {
-        const dyM = Math.abs(sw.depth - this.hookDepth);
-        const dxPx = Math.abs(sw.x - this.hookX);
-        const preferred = sw.species.preferredBaits.includes(bait.id);
-        const attractR = tuning.attractRadiusM * depthScale * (preferred ? 1.35 : 0.9);
-        if (dyM < attractR && dxPx < 250) {
-          sw.interest = Math.min(1, sw.interest + dt * (preferred ? 0.95 : 0.45));
+        const baitAttr = this.getBaitAttraction(bait, sw.species);
+        if (baitAttr <= 0.01) {
+          // Big/high-tier bait: tiny common fish won't even chase it!
+          sw.interest = Math.max(0, sw.interest - dt * 1.6);
         } else {
-          sw.interest = Math.max(0, sw.interest - dt * 0.6);
+          const dyM = Math.abs(sw.depth - this.hookDepth);
+          const dxPx = Math.abs(sw.x - this.hookX);
+          const dodgeFactor = this.phase === 'SINKING' && sw.species.rarity === 'common' ? 0.65 : 1.0;
+          const attrScale = Math.min(1.5, Math.max(0.35, Math.sqrt(baitAttr)));
+          const attractR = tuning.attractRadiusM * depthScale * attrScale * dodgeFactor;
+          const attractPx = 240 * attrScale * dodgeFactor;
+          if (dyM < attractR && dxPx < attractPx) {
+            sw.interest = Math.min(1, sw.interest + dt * 0.65 * baitAttr * dodgeFactor);
+          } else {
+            sw.interest = Math.max(0, sw.interest - dt * 0.65);
+          }
         }
       } else {
         sw.interest = Math.max(0, sw.interest - dt * 1.2);
       }
 
-      if (sw.interest > 0.25 && hookActive) {
+      if (sw.interest > 0.28 && hookActive) {
         const dx = this.hookX - sw.x;
         const dd = this.hookDepth - sw.depth;
         sw.dir = dx >= 0 ? 1 : -1;
@@ -357,7 +737,7 @@ export class FishingSimulation {
         sw.depth += Math.sign(dd) * Math.min(Math.abs(dd), 3.0 * depthScale * dt);
       } else {
         sw.x += sw.dir * sw.speed * dt;
-        if (sw.x < -140 || sw.x > STAGE_W + 140) {
+        if (sw.x < -150 || sw.x > WORLD_W + 150) {
           this.swimmers[i] = this.spawnSwimmer(speciesList, false);
         }
       }
@@ -369,19 +749,37 @@ export class FishingSimulation {
     const water = this.sm.getCurrentWater();
     const depthScale = water.maxDepth / 24;
     const bait = this.sm.getCurrentBait();
+    const wth = this.weather || WEATHERS[0];
 
     for (const sw of this.swimmers) {
       if (sw.spooked > 0) continue;
+      const baitAttr = this.getBaitAttraction(bait, sw.species);
+      if (baitAttr <= 0) continue; // Completely uninterested in this bait size!
+
       const dyM = Math.abs(sw.depth - this.hookDepth);
       const dxPx = Math.abs(sw.x - this.hookX);
-      if (dyM <= tuning.biteDistanceM * depthScale && dxPx <= 42) {
-        const pref = sw.species.preferredBaits.includes(bait.id) ? 1.85 : 0.85;
-        if (Math.random() < dt * 2.9 * pref) {
+      const isDodgingSmall = this.phase === 'SINKING' && sw.species.rarity === 'common';
+      const maxDx = isDodgingSmall ? 26 : 42;
+      const maxDy = tuning.biteDistanceM * depthScale * (isDodgingSmall ? 0.78 : 1.0);
+      if (dyM <= maxDy && dxPx <= maxDx) {
+        const spotBoost = this.inHotspotCast && sw.species.rarity !== 'common' ? 1.45 : 1.0;
+        if (Math.random() < dt * 2.5 * baitAttr * spotBoost * wth.biteMul) {
           this.activeSwimmer = sw;
           this.phase = 'BITE';
-          this.biteTimer = tuning.biteWindowSec;
+          // Tiered bite reaction windows (Ultra-Rare secret fish are sharpest!)
+          const rar = sw.species.rarity;
+          this.biteTimer =
+            rar === 'secret'
+              ? 1.45
+              : rar === 'boss' || rar === 'mythic'
+                ? 1.8
+                : rar === 'rare' || rar === 'uncommon'
+                  ? 2.1
+                  : tuning.biteWindowSec;
+          this.biteElapsed = 0;
+          this.hookSteerTargetX = null;
           const hookY = depthToY(this.hookDepth, water.maxDepth);
-          this.spawnRipple(this.hookX, hookY, '#f2c15a', 76);
+          this.spawnRipple(this.hookX, hookY, rar === 'secret' ? '#d7a8ff' : '#f2c15a', 76);
           this.spawnSplash(this.hookX, WATER_SURFACE_Y, 10);
           this.triggerShake(4, 0.14);
           this.audio.playBite();
@@ -397,17 +795,47 @@ export class FishingSimulation {
     const water = this.sm.getCurrentWater();
     const mech = water.mechanics || {};
     const sp = this.fightFish;
+    const rar = sp.rarity;
+    const isApex = rar === 'boss' || rar === 'mythic' || rar === 'secret';
+    const isElite = rar === 'uncommon' || rar === 'rare';
 
+    // Hidden fight escape timer: warn naturally at 75%, slip off hook if dragged past 100%!
+    if (!this.looseHookWarned && this.fightDuration >= this.fightTimeLimitSec * 0.75) {
+      this.looseHookWarned = true;
+      const hy = depthToY(this.hookDepth, water.maxDepth);
+      this.spawnPopup(this.hookX, hy - 54, '⚠️ 鱼钩隐有松动，速速收线！', '#ffcf78');
+      this.triggerShake(4, 0.15);
+    }
+    if (this.fightDuration >= this.fightTimeLimitSec) {
+      this.handleFishEscaped('TIMEOUT');
+      return;
+    }
+
+    // Boss / Mythic / Secret: Last-Stand Surge at 72% progress (濒水绝命挣扎!)
+    if (isApex && !this.lastStandTriggered && this.fightProgress >= 72 && this.fishIntent !== 'SURGE') {
+      this.lastStandTriggered = true;
+      this.didFeintThisCycle = true; // never chain feint after last-stand
+      this.fishIntent = 'SURGE';
+      this.intentTimer = 1.65;
+      this.fightProgress = Math.max(54, this.fightProgress - 10);
+      const hy = depthToY(this.hookDepth, water.maxDepth);
+      this.spawnPopup(this.hookX, hy - 44, '🔥 濒水绝命反扑 · 立刻松手！', '#ff7b7b');
+      this.triggerShake(9, 0.28);
+      this.audio.playSurge();
+    }
+
+    // Fish intent state machine: CALM -> TELEGRAPH -> SURGE -> (28% Apex Feint) -> EXHAUSTED -> CALM
     this.intentTimer -= dt;
     if (this.intentTimer <= 0) {
       if (this.fishIntent === 'CALM') {
         const chillBoost = mech.iceChill ? 1.18 : 1.0;
-        if (Math.random() < sp.surgeChance * 2.05 * chillBoost) {
+        if (Math.random() < sp.surgeChance * 2.1 * chillBoost) {
           this.fishIntent = 'TELEGRAPH';
-          this.intentTimer = tuning.telegraphSec;
+          this.didFeintThisCycle = false;
+          this.intentTimer = isApex ? Math.max(0.42, tuning.telegraphSec * 0.8) : tuning.telegraphSec;
           this.audio.playWarning();
         } else {
-          this.intentTimer = 0.8 + Math.random() * 0.7;
+          this.intentTimer = 0.75 + Math.random() * 0.65;
         }
       } else if (this.fishIntent === 'TELEGRAPH') {
         this.fishIntent = 'SURGE';
@@ -415,42 +843,82 @@ export class FishingSimulation {
         this.intentTimer = minD + Math.random() * (maxD - minD);
         this.triggerShake(5, 0.2);
         this.audio.playSurge();
+      } else if (this.fishIntent === 'SURGE') {
+        // Boss / Mythic / Secret: 28% chance of a quick double-surge feint ("回马枪二连冲")!
+        if (isApex && !this.didFeintThisCycle && Math.random() < 0.28) {
+          this.didFeintThisCycle = true;
+          this.fishIntent = 'TELEGRAPH';
+          this.intentTimer = 0.52;
+          const hy = depthToY(this.hookDepth, water.maxDepth);
+          this.spawnPopup(this.hookX, hy - 42, '⚡ 回马枪 · 当心二连冲！', '#ffd56b');
+          this.audio.playWarning();
+        } else {
+          this.fishIntent = 'EXHAUSTED';
+          this.intentTimer = tuning.exhaustedSec;
+          const hy = depthToY(this.hookDepth, water.maxDepth);
+          this.spawnPopup(this.hookX, hy - 38, '✨ 鱼已力竭 · 趁势猛收！', '#8ef0dd');
+          this.audio.playExhaustedCue();
+        }
       } else {
         this.fishIntent = 'CALM';
-        this.intentTimer = 1.2 + Math.random() * 1.1;
+        this.intentTimer = isApex ? 0.9 + Math.random() * 0.75 : 1.05 + Math.random() * 0.9;
       }
     }
 
     const strengthRatio = sp.strength / rod.power;
     const rankTensionMul = 1 + (this.sm.getAnglerRank().current.tensionBonus || 0);
     const controlDiv = rod.tensionControl * rankTensionMul;
+    const surgeSeverity = isApex ? 1.42 : isElite ? 1.24 : 0.92;
 
     if (this.holdingInput) {
-      const riseBase = this.fishIntent === 'SURGE' ? tuning.tensionSurgeRise : tuning.tensionCalmRise;
-      const tensionDelta = (riseBase * Math.max(0.62, strengthRatio)) / Math.sqrt(controlDiv);
-      this.fightTension += tensionDelta * dt;
+      if (this.fishIntent === 'EXHAUSTED') {
+        this.fightTension -= tuning.tensionCoolFall * 0.32 * dt;
+        const progGain = (tuning.reelProgressRate * (tuning.exhaustedReelMul || 1.75)) / Math.max(0.6, strengthRatio * 0.9);
+        this.fightProgress += progGain * dt;
+      } else {
+        const riseBase =
+          this.fishIntent === 'SURGE' ? tuning.tensionSurgeRise * surgeSeverity : tuning.tensionCalmRise;
+        const tensionDelta = (riseBase * Math.max(0.64, strengthRatio)) / Math.sqrt(controlDiv);
+        this.fightTension += tensionDelta * dt;
 
-      const progMul = this.fishIntent === 'SURGE' ? 0.35 : 1.0;
-      const progGain = (tuning.reelProgressRate * progMul) / Math.max(0.58, strengthRatio * 0.92);
-      this.fightProgress += progGain * dt;
+        const progMul = this.fishIntent === 'SURGE' ? 0.28 : 1.0;
+        const progGain = (tuning.reelProgressRate * progMul) / Math.max(0.6, strengthRatio * 0.94);
+        this.fightProgress += progGain * dt;
+      }
 
       this.reelClickCooldown -= dt;
       if (this.reelClickCooldown <= 0) {
         this.audio.playReelTick(this.fightTension / 100);
-        this.reelClickCooldown = this.fightTension > 70 ? 0.08 : 0.13;
+        this.reelClickCooldown = this.fightIntent === 'EXHAUSTED' ? 0.075 : this.fightTension > 72 ? 0.075 : 0.13;
       }
 
-      if (Math.random() < 0.35) {
+      if (Math.random() < 0.38) {
         this.spawnBubble(this.hookX, depthToY(this.hookDepth, water.maxDepth));
       }
     } else {
       this.fightTension -= tuning.tensionCoolFall * Math.sqrt(controlDiv) * dt;
-      const pullback = this.fishIntent === 'SURGE' ? tuning.surgePullbackRate : tuning.calmPullbackRate;
-      this.fightProgress -= pullback * Math.min(1.5, strengthRatio) * dt;
+      // Secret fish are skittish & escape faster if you pause reeling too long during CALM!
+      const secretEscapeMul = rar === 'secret' ? 1.45 : 1.0;
+      const pullback =
+        this.fishIntent === 'EXHAUSTED'
+          ? 2
+          : this.fishIntent === 'SURGE'
+            ? tuning.surgePullbackRate
+            : tuning.calmPullbackRate * secretEscapeMul;
+      this.fightProgress -= pullback * Math.min(1.55, strengthRatio) * dt;
     }
 
     this.fightTension = Math.max(0, Math.min(100, this.fightTension));
     this.fightProgress = Math.max(0, Math.min(100, this.fightProgress));
+
+    // High tension (>=84%) taut warning heartbeat sound
+    if (this.fightTension >= 84) {
+      this.heartbeatCooldown -= dt;
+      if (this.heartbeatCooldown <= 0) {
+        this.audio.playWarning();
+        this.heartbeatCooldown = 0.42;
+      }
+    }
 
     const targetDepth = Math.max(0.8, (1 - this.fightProgress / 100) * Math.min(water.maxDepth, sp.maxDepth));
     this.hookDepth += (targetDepth - this.hookDepth) * Math.min(1, dt * 6);
@@ -468,7 +936,7 @@ export class FishingSimulation {
     const sp = this.fightFish;
     const outcome = this.sm.addCatch(sp, this.fightWeight, this.fightStartDepth);
     const duraCost =
-      sp.rarity === 'mythic'
+      sp.rarity === 'secret' || sp.rarity === 'mythic'
         ? tuning.bossDurabilityCost + 8
         : sp.rarity === 'boss'
           ? tuning.bossDurabilityCost
@@ -482,15 +950,24 @@ export class FishingSimulation {
       }
     }
 
+    // Rotate hotspot after catching a rare/boss/mythic/secret inside it
+    if (
+      this.inHotspotCast &&
+      (sp.rarity === 'rare' || sp.rarity === 'boss' || sp.rarity === 'mythic' || sp.rarity === 'secret')
+    ) {
+      this.respawnHotspot(this.hotspot.x);
+    }
+
     this.phase = 'RESULT';
     this.resultTimer = 3.2;
     this.holdingInput = false;
     this.hookDepth = 0;
-    this.hookX = HOOK_X;
     this.activeSwimmer = null;
     this.spawnSplash(this.hookX, WATER_SURFACE_Y, 26);
     this.triggerShake(7, 0.24);
-    this.audio.playCatchFanfare(sp.rarity === 'boss' || sp.rarity === 'mythic' || sp.rarity === 'rare');
+    this.audio.playCatchFanfare(
+      sp.rarity === 'secret' || sp.rarity === 'boss' || sp.rarity === 'mythic' || sp.rarity === 'rare'
+    );
 
     this.lastResult = {
       type: 'CAUGHT',
@@ -517,7 +994,6 @@ export class FishingSimulation {
     this.resultTimer = 2.0;
     this.holdingInput = false;
     this.hookDepth = 0;
-    this.hookX = HOOK_X;
     this.activeSwimmer = null;
     this.triggerShake(11, 0.3);
     this.audio.playSnap();
@@ -534,22 +1010,22 @@ export class FishingSimulation {
     }
   }
 
-  handleFishEscaped() {
+  handleFishEscaped(reason = 'PULLED_AWAY') {
     const sp = this.fightFish;
     if (this.activeSwimmer) {
       this.activeSwimmer.spooked = 5;
       this.activeSwimmer.interest = 0;
     }
     this.phase = 'RESULT';
-    this.resultTimer = 1.8;
+    this.resultTimer = 2.0;
     this.holdingInput = false;
     this.hookDepth = 0;
-    this.hookX = HOOK_X;
     this.activeSwimmer = null;
     this.audio.playEscape();
 
     this.lastResult = {
       type: 'ESCAPED',
+      reason,
       species: sp,
     };
     this.onResult?.(this.lastResult);
@@ -558,6 +1034,10 @@ export class FishingSimulation {
   triggerShake(mag, sec) {
     this.shakeMag = Math.max(this.shakeMag, mag);
     this.shakeTime = Math.max(this.shakeTime, sec);
+  }
+
+  spawnPopup(x, y, text, color = '#ffe39e') {
+    this.popups.push({ x, y, text, color, life: 1.45, maxLife: 1.45 });
   }
 
   spawnSplash(x, y, count = 12) {
@@ -622,6 +1102,12 @@ export class FishingSimulation {
       if (rp.alpha <= 0 || rp.r >= rp.maxR) {
         this.ripples.splice(i, 1);
       }
+    }
+    for (let i = this.popups.length - 1; i >= 0; i--) {
+      const pop = this.popups[i];
+      pop.life -= dt;
+      pop.y -= 34 * dt;
+      if (pop.life <= 0) this.popups.splice(i, 1);
     }
   }
 }
