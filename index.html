@@ -1,0 +1,1274 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="description" content="国风奇幻竖屏单手垂钓游戏——控深诱鱼、轻张力搏鱼、古镇居民好感与悬赏委托，一路向太古神兽进发！" />
+  <meta name="theme-color" content="#0c171f" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta property="og:title" content="沧澜垂钓 · 山海篇" />
+  <meta property="og:description" content="一指抛竿控深诱灵鱼，经营青溪古镇，从浅湾一路征服远古神兽！" />
+  <title>沧澜垂钓 · 山海篇</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Ccircle cx='32' cy='32' r='30' fill='%23183340' stroke='%23e7be63' stroke-width='4'/%3E%3Ctext x='32' y='43' font-size='32' text-anchor='middle'%3E%F0%9F%8E%A3%3C/text%3E%3C/svg%3E" />
+  <style>
+    :root {
+      --ink-bg: #0c171f;
+      --ink-card: rgba(16, 29, 37, 0.92);
+      --xuan-text: #f6efe0;
+      --muted: #9eb7b0;
+      --jade: #58c9b9;
+      --gold: #e7be63;
+      --vermilion: #d95443;
+      --border: rgba(231, 190, 99, 0.28);
+    }
+
+    * {
+      box-sizing: border-box;
+      -webkit-tap-highlight-color: transparent;
+      user-select: none;
+    }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: radial-gradient(circle at 50% 25%, #1d3138 0%, #091218 80%);
+      color: var(--xuan-text);
+      font-family: "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    /* 9:16 Portrait Stage centered on desktop, full-bleed on mobile */
+    #stage-wrap {
+      position: relative;
+      width: min(100vw, calc(100dvh * 9 / 16));
+      height: min(100dvh, calc(100vw * 16 / 9));
+      max-height: 100dvh;
+      aspect-ratio: 9 / 16;
+      background: var(--ink-bg);
+      overflow: hidden;
+      box-shadow: 0 24px 64px rgba(0, 0, 0, 0.65);
+      border-radius: 14px;
+    }
+
+    @media (max-width: 520px) {
+      #stage-wrap {
+        width: 100vw;
+        height: 100dvh;
+        border-radius: 0;
+      }
+    }
+
+    #game-canvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+      touch-action: none;
+    }
+
+    /* Top-left HUD (keeps top-right 110x88 capsule safe zone clean) */
+    #top-hud {
+      position: absolute;
+      top: 12px;
+      left: 12px;
+      right: 112px;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      pointer-events: none;
+    }
+
+    .hud-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      background: rgba(12, 23, 31, 0.72);
+      border: 1px solid var(--border);
+      backdrop-filter: blur(6px);
+      border-radius: 999px;
+      padding: 5px 11px;
+      font-size: 12px;
+      width: fit-content;
+      max-width: 100%;
+    }
+
+    .hud-water {
+      font-family: "Songti SC", "STSong", serif;
+      font-weight: 700;
+      color: var(--gold);
+      font-size: 14px;
+    }
+
+    .hud-gold {
+      color: #ffe097;
+      font-weight: 700;
+    }
+
+    .hud-bag.full {
+      color: #ff8c7a;
+      font-weight: 700;
+    }
+
+    .dura-wrap {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      background: rgba(12, 23, 31, 0.68);
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      border-radius: 999px;
+      padding: 4px 10px;
+      width: 168px;
+      font-size: 11px;
+      color: #cde3dc;
+    }
+
+    .dura-bar {
+      flex: 1;
+      height: 6px;
+      background: rgba(255, 255, 255, 0.14);
+      border-radius: 4px;
+      overflow: hidden;
+    }
+
+    #hud-dura-fill {
+      height: 100%;
+      width: 100%;
+      background: var(--jade);
+      transition: width 0.2s;
+    }
+
+    /* Subtle floating utility icons below top-right safe zone */
+    #side-tools {
+      position: absolute;
+      top: 96px;
+      right: 10px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .icon-btn {
+      width: 38px;
+      height: 38px;
+      border-radius: 50%;
+      border: 1px solid var(--border);
+      background: rgba(14, 26, 34, 0.78);
+      color: var(--xuan-text);
+      font-size: 16px;
+      cursor: pointer;
+      display: grid;
+      place-items: center;
+    }
+
+    /* Bottom One-Hand Thumb Dock */
+    #bottom-dock {
+      position: absolute;
+      left: 0;
+      right: 0;
+      bottom: 0;
+      padding: 8px 12px max(12px, env(safe-area-inset-bottom));
+      background: linear-gradient(to top, rgba(7, 15, 21, 0.94) 55%, rgba(7, 15, 21, 0));
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    #bait-strip {
+      display: flex;
+      gap: 6px;
+      justify-content: flex-start;
+      overflow-x: auto;
+      padding: 0 2px 2px;
+      scrollbar-width: none;
+    }
+
+    #bait-strip::-webkit-scrollbar {
+      display: none;
+    }
+
+    .bait-chip {
+      flex-shrink: 0;
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 5px 9px;
+      border-radius: 999px;
+      border: 1px solid rgba(255, 255, 255, 0.16);
+      background: rgba(16, 30, 39, 0.85);
+      color: var(--xuan-text);
+      font-size: 12px;
+      cursor: pointer;
+    }
+
+    .bait-chip.active {
+      border-color: var(--gold);
+      background: rgba(231, 190, 99, 0.22);
+      color: #fff8e6;
+    }
+
+    .bait-chip.empty {
+      opacity: 0.48;
+    }
+
+    .bait-dot {
+      display: inline-block;
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+    }
+
+    .action-row {
+      display: grid;
+      grid-template-columns: 78px 1fr 78px;
+      gap: 8px;
+      align-items: center;
+    }
+
+    .btn-sub {
+      height: 52px;
+      border-radius: 14px;
+      border: 1px solid var(--border);
+      background: rgba(20, 36, 46, 0.9);
+      color: var(--xuan-text);
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+      padding: 0 6px;
+    }
+
+    .btn-sub.town-btn {
+      position: relative;
+      border-color: rgba(231, 190, 99, 0.55);
+      color: #ffe39e;
+      background: linear-gradient(180deg, rgba(66, 48, 28, 0.92), rgba(35, 26, 17, 0.94));
+    }
+
+    .badge-dot {
+      position: absolute;
+      top: -5px;
+      right: -4px;
+      min-width: 18px;
+      height: 18px;
+      padding: 0 5px;
+      border-radius: 999px;
+      background: #d9483b;
+      border: 1.5px solid #fff3d6;
+      color: #fff;
+      font-size: 10px;
+      font-weight: 700;
+      line-height: 15px;
+      text-align: center;
+      pointer-events: none;
+    }
+
+    #btn-primary {
+      height: 58px;
+      border-radius: 18px;
+      border: 2px solid #f0cf85;
+      background: linear-gradient(180deg, #2d7c73 0%, #1c5350 100%);
+      color: #fffaf0;
+      font-size: 18px;
+      font-weight: 700;
+      letter-spacing: 1px;
+      cursor: pointer;
+      box-shadow: 0 6px 20px rgba(0, 0, 0, 0.4);
+      touch-action: none;
+    }
+
+    #btn-primary:active {
+      transform: scale(0.97);
+    }
+
+    #btn-primary.phase-bite {
+      background: linear-gradient(180deg, #d8962e, #9f6315);
+      border-color: #fff0b8;
+    }
+
+    #btn-primary.phase-surge {
+      background: linear-gradient(180deg, #c93b3b, #851d1d);
+      border-color: #ffb8b8;
+    }
+
+    #btn-primary.phase-calm {
+      background: linear-gradient(180deg, #32947f, #1d6358);
+    }
+
+    /* Toast */
+    #toast-banner {
+      position: absolute;
+      bottom: 138px;
+      left: 50%;
+      transform: translateX(-50%) translateY(10px);
+      background: rgba(14, 24, 30, 0.94);
+      border: 1px solid var(--gold);
+      color: #fff6dc;
+      padding: 7px 14px;
+      border-radius: 999px;
+      font-size: 12px;
+      white-space: nowrap;
+      max-width: 90%;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 0.22s, transform 0.22s;
+      z-index: 50;
+    }
+
+    #toast-banner.show {
+      opacity: 1;
+      transform: translateX(-50%) translateY(0);
+    }
+
+    /* Start Overlay */
+    #start-overlay {
+      position: absolute;
+      inset: 0;
+      background: linear-gradient(180deg, rgba(11, 22, 30, 0.62) 0%, rgba(10, 18, 25, 0.88) 72%);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      padding: 28px;
+      text-align: center;
+      z-index: 40;
+    }
+
+    .title-seal {
+      font-size: 12px;
+      letter-spacing: 3px;
+      color: var(--gold);
+      border: 1px solid var(--border);
+      padding: 4px 12px;
+      border-radius: 999px;
+      margin-bottom: 12px;
+    }
+
+    .game-title {
+      font-family: "Songti SC", "STSong", serif;
+      font-size: 38px;
+      margin: 0 0 8px;
+      letter-spacing: 4px;
+      color: #fff7e2;
+      text-shadow: 0 4px 18px rgba(0, 0, 0, 0.6);
+    }
+
+    .game-sub {
+      font-size: 13px;
+      line-height: 1.7;
+      color: #c8dcd5;
+      margin: 0 0 26px;
+      max-width: 290px;
+    }
+
+    #start {
+      padding: 14px 44px;
+      border-radius: 999px;
+      border: 2px solid #f0cf85;
+      background: linear-gradient(180deg, #c64b3b, #8f2d21);
+      color: #fffaf0;
+      font-size: 18px;
+      font-weight: 700;
+      letter-spacing: 3px;
+      cursor: pointer;
+      box-shadow: 0 10px 28px rgba(198, 75, 59, 0.45);
+    }
+
+    /* Town Overlay */
+    .hidden {
+      display: none !important;
+    }
+
+    #town-overlay {
+      position: absolute;
+      inset: 0;
+      background: rgba(9, 17, 23, 0.96);
+      display: flex;
+      flex-direction: column;
+      z-index: 30;
+    }
+
+    .town-header {
+      padding: 14px 14px 10px;
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      background: linear-gradient(180deg, #1b2a33, #111d24);
+    }
+
+    .town-title {
+      font-family: "Songti SC", "STSong", serif;
+      font-size: 20px;
+      color: var(--gold);
+      font-weight: 700;
+    }
+
+    .town-sub {
+      font-size: 11px;
+      color: var(--muted);
+      margin-top: 2px;
+    }
+
+    .town-gold-box {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    #town-gold {
+      font-weight: 700;
+      color: #ffe097;
+      font-size: 14px;
+    }
+
+    #btn-sail-out {
+      padding: 8px 14px;
+      border-radius: 12px;
+      border: 1px solid #f0cf85;
+      background: linear-gradient(180deg, #2f857b, #1e5753);
+      color: #fffaf0;
+      font-size: 13px;
+      font-weight: 700;
+      cursor: pointer;
+    }
+
+    .town-tabs {
+      display: grid;
+      grid-template-columns: repeat(5, 1fr);
+      gap: 5px;
+      padding: 8px 10px;
+      background: #101b22;
+      border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+    }
+
+    .town-tab {
+      position: relative;
+      padding: 8px 2px;
+      border-radius: 10px;
+      border: 1px solid transparent;
+      background: rgba(255, 255, 255, 0.04);
+      color: var(--muted);
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+
+    .town-tab.active {
+      border-color: var(--gold);
+      background: rgba(231, 190, 99, 0.16);
+      color: #fff6dc;
+    }
+
+    #town-body {
+      flex: 1;
+      overflow-y: auto;
+      padding: 12px;
+      -webkit-overflow-scrolling: touch;
+    }
+
+    /* Town Inner Cards */
+    .npc-selector {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 7px;
+      margin-bottom: 10px;
+    }
+
+    .npc-pill {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 2px;
+      padding: 8px 4px;
+      border-radius: 12px;
+      border: 1px solid rgba(255, 255, 255, 0.12);
+      background: rgba(255, 255, 255, 0.04);
+      color: var(--xuan-text);
+      cursor: pointer;
+    }
+
+    .npc-pill.active {
+      border-color: var(--gold);
+      background: rgba(231, 190, 99, 0.16);
+    }
+
+    .npc-ava { font-size: 20px; }
+    .npc-pill-name { font-size: 13px; font-weight: 700; }
+    .npc-pill-tag { font-size: 10px; color: var(--gold); }
+
+    .npc-card {
+      background: rgba(24, 39, 48, 0.85);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 11px;
+      margin-bottom: 12px;
+    }
+
+    .npc-header {
+      display: flex;
+      gap: 10px;
+      align-items: center;
+    }
+
+    .npc-avatar-lg {
+      width: 46px;
+      height: 46px;
+      border-radius: 12px;
+      background: rgba(231, 190, 99, 0.14);
+      display: grid;
+      place-items: center;
+      font-size: 26px;
+      flex-shrink: 0;
+    }
+
+    .npc-meta { flex: 1; min-width: 0; }
+    .npc-title-row { display: flex; align-items: center; gap: 6px; font-size: 15px; }
+    .shop-badge {
+      font-size: 11px;
+      color: var(--gold);
+      background: rgba(231, 190, 99, 0.15);
+      padding: 1px 7px;
+      border-radius: 999px;
+    }
+    .npc-role { font-size: 11px; color: var(--muted); margin-top: 2px; }
+
+    .aff-row {
+      display: flex;
+      justify-content: space-between;
+      font-size: 11px;
+      color: #cfe4dc;
+      margin-top: 5px;
+    }
+
+    .aff-bar {
+      height: 6px;
+      background: rgba(255, 255, 255, 0.12);
+      border-radius: 4px;
+      margin-top: 3px;
+      overflow: hidden;
+    }
+
+    .aff-fill {
+      height: 100%;
+      background: linear-gradient(90deg, var(--jade), var(--gold));
+    }
+
+    .npc-speech {
+      margin-top: 9px;
+      padding: 8px 10px;
+      border-radius: 10px;
+      background: rgba(10, 19, 25, 0.72);
+      font-size: 12px;
+      line-height: 1.55;
+      color: #ede6d5;
+    }
+
+    .npc-actions {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 8px;
+      margin-top: 9px;
+    }
+
+    .btn-soft {
+      padding: 8px 6px;
+      border-radius: 10px;
+      border: 1px solid rgba(255, 255, 255, 0.16);
+      background: rgba(255, 255, 255, 0.08);
+      color: var(--xuan-text);
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+
+    .gift-box {
+      margin-top: 9px;
+      padding: 8px;
+      border-radius: 10px;
+      background: rgba(12, 22, 29, 0.85);
+      border: 1px dashed var(--border);
+      font-size: 12px;
+    }
+
+    .gift-title { color: var(--gold); margin-bottom: 6px; font-size: 11px; }
+    .gift-list { display: flex; flex-wrap: wrap; gap: 6px; }
+    .gift-chip {
+      padding: 5px 8px;
+      border-radius: 8px;
+      border: 1px solid rgba(255, 255, 255, 0.18);
+      background: rgba(255, 255, 255, 0.07);
+      color: var(--xuan-text);
+      font-size: 11px;
+      cursor: pointer;
+    }
+    .gift-chip.loved {
+      border-color: #f28d77;
+      color: #ffd5c7;
+      background: rgba(217, 84, 67, 0.22);
+    }
+
+    .shop-section-title {
+      font-size: 13px;
+      font-weight: 700;
+      color: var(--gold);
+      margin-bottom: 8px;
+    }
+
+    .shop-list, .fish-list, .codex-grid {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .shop-card, .fish-row, .codex-card, .map-card {
+      background: rgba(20, 34, 43, 0.86);
+      border: 1px solid rgba(255, 255, 255, 0.1);
+      border-radius: 12px;
+      padding: 10px;
+    }
+
+    .shop-card.highlight-card, .map-card.current {
+      border-color: var(--gold);
+      background: rgba(45, 42, 30, 0.55);
+    }
+
+    .shop-card-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+    }
+
+    .shop-item-name { font-size: 13px; font-weight: 700; color: #fff7e6; }
+    .shop-item-desc { font-size: 11px; color: var(--muted); margin-top: 3px; line-height: 1.45; }
+    .sub-tag { font-weight: 500; color: var(--jade); font-size: 11px; }
+    .owned-tag {
+      font-size: 10px;
+      padding: 1px 6px;
+      border-radius: 999px;
+      background: rgba(88, 201, 185, 0.18);
+      color: var(--jade);
+      margin-left: 4px;
+    }
+
+    .btn-buy, .btn-gold {
+      flex-shrink: 0;
+      padding: 8px 12px;
+      border-radius: 10px;
+      border: 1px solid #f0cf85;
+      background: linear-gradient(180deg, #b88332, #855a1c);
+      color: #fffaf0;
+      font-size: 12px;
+      font-weight: 700;
+      cursor: pointer;
+    }
+
+    .btn-gold:disabled { opacity: 0.4; cursor: not-allowed; }
+    .btn-gold.small { padding: 6px 10px; font-size: 11px; }
+
+    .old-price {
+      text-decoration: line-through;
+      opacity: 0.65;
+      margin-right: 4px;
+      font-size: 10px;
+    }
+
+    .bag-header-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 6px;
+    }
+
+    .fish-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    .fish-row-left {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      min-width: 0;
+    }
+
+    .fish-thumb {
+      width: 58px;
+      height: 30px;
+      object-fit: contain;
+      flex-shrink: 0;
+      border-radius: 6px;
+      background: rgba(8, 17, 23, 0.55);
+    }
+
+    .fish-row-name { font-size: 13px; font-weight: 700; }
+    .fish-row-sub { font-size: 11px; color: var(--muted); margin-top: 2px; }
+    .fish-row-btns { display: flex; gap: 5px; flex-shrink: 0; }
+
+    .rarity-tag {
+      font-size: 10px;
+      padding: 1px 6px;
+      border-radius: 6px;
+      margin-right: 4px;
+      font-weight: 700;
+    }
+
+    .star-txt { color: var(--gold); font-size: 12px; margin-left: 4px; }
+
+    .btn-mini {
+      padding: 6px 9px;
+      border-radius: 8px;
+      border: 1px solid rgba(255, 255, 255, 0.18);
+      background: rgba(255, 255, 255, 0.08);
+      color: var(--xuan-text);
+      font-size: 11px;
+      cursor: pointer;
+    }
+
+    .btn-mini.gold {
+      border-color: var(--gold);
+      color: #ffe39e;
+      background: rgba(231, 190, 99, 0.16);
+    }
+
+    .btn-mini.danger {
+      border-color: #e05a4f;
+      color: #ffaaa3;
+    }
+
+    .empty-tip {
+      text-align: center;
+      padding: 16px;
+      font-size: 12px;
+      color: var(--muted);
+      background: rgba(255, 255, 255, 0.03);
+      border-radius: 10px;
+    }
+
+    /* Quests & Angler Rank */
+    .rank-card {
+      background: linear-gradient(135deg, rgba(46, 39, 25, 0.82), rgba(20, 34, 42, 0.92));
+      border: 1px solid rgba(231, 190, 99, 0.5);
+      border-radius: 14px;
+      padding: 11px 12px;
+      margin-bottom: 12px;
+    }
+
+    .rank-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-start;
+      gap: 8px;
+    }
+
+    .rank-title {
+      font-size: 14px;
+      font-weight: 700;
+      color: #ffe6a3;
+    }
+
+    .rank-sub {
+      font-size: 11px;
+      color: var(--muted);
+      margin-top: 2px;
+    }
+
+    .rank-xp {
+      font-size: 11px;
+      font-weight: 700;
+      color: var(--gold);
+      flex-shrink: 0;
+    }
+
+    .rank-perks {
+      display: flex;
+      justify-content: space-between;
+      gap: 6px;
+      margin-top: 8px;
+      padding-top: 7px;
+      border-top: 1px solid rgba(255, 255, 255, 0.08);
+      font-size: 11px;
+      color: #c8ded6;
+    }
+
+    .rank-perks strong {
+      color: var(--jade);
+    }
+
+    .quest-card {
+      background: rgba(20, 34, 43, 0.88);
+      border: 1px solid rgba(255, 255, 255, 0.1);
+      border-radius: 12px;
+      padding: 10px;
+    }
+
+    .quest-card.ready {
+      border-color: var(--gold);
+      background: rgba(52, 44, 27, 0.65);
+    }
+
+    .quest-card.done {
+      opacity: 0.58;
+    }
+
+    .quest-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    .quest-title-wrap {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      min-width: 0;
+    }
+
+    .quest-ava {
+      font-size: 22px;
+      flex-shrink: 0;
+    }
+
+    .quest-prog-tag {
+      font-size: 11px;
+      font-weight: 700;
+      color: var(--jade);
+      background: rgba(88, 201, 185, 0.14);
+      padding: 4px 8px;
+      border-radius: 8px;
+      flex-shrink: 0;
+    }
+
+    .quest-done-tag {
+      font-size: 11px;
+      color: var(--muted);
+      padding: 4px 8px;
+      border-radius: 8px;
+      background: rgba(255, 255, 255, 0.06);
+      flex-shrink: 0;
+    }
+
+    .quest-bar {
+      height: 5px;
+      border-radius: 4px;
+      background: rgba(255, 255, 255, 0.1);
+      overflow: hidden;
+      margin-top: 8px;
+    }
+
+    .quest-bar-fill {
+      height: 100%;
+      background: linear-gradient(90deg, var(--jade), var(--gold));
+    }
+
+    .quest-rewards {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 5px;
+      margin-top: 7px;
+    }
+
+    .rew-chip {
+      font-size: 10px;
+      padding: 2px 7px;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.07);
+      color: #dbe8e2;
+    }
+
+    .rew-chip.gold { color: #ffe39e; background: rgba(231, 190, 99, 0.15); }
+    .rew-chip.bait { color: #9cf0e2; background: rgba(88, 201, 185, 0.15); }
+    .rew-chip.aff { color: #ffb9ab; background: rgba(217, 84, 67, 0.16); }
+    .rew-chip.xp { color: #e2ceff; background: rgba(168, 134, 240, 0.16); }
+
+    .codex-filter-bar {
+      display: flex;
+      gap: 5px;
+      overflow-x: auto;
+      padding-bottom: 8px;
+      margin-bottom: 4px;
+      scrollbar-width: none;
+    }
+    .codex-filter-bar::-webkit-scrollbar { display: none; }
+
+    .codex-filter {
+      flex-shrink: 0;
+      padding: 4px 10px;
+      border-radius: 999px;
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      background: rgba(255, 255, 255, 0.05);
+      color: var(--muted);
+      font-size: 11px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+
+    .codex-filter.active {
+      border-color: var(--gold);
+      background: rgba(231, 190, 99, 0.18);
+      color: #fff6dc;
+    }
+
+    .codex-card.locked { opacity: 0.65; }
+    .codex-row { display: flex; align-items: center; gap: 10px; }
+    .codex-img {
+      width: 78px;
+      height: 38px;
+      object-fit: contain;
+      flex-shrink: 0;
+      border-radius: 8px;
+      background: rgba(9, 18, 25, 0.65);
+      border: 1px solid rgba(255, 255, 255, 0.08);
+    }
+    .codex-img.silhouette {
+      filter: brightness(0.12) contrast(1.4);
+      opacity: 0.65;
+    }
+    .codex-info { flex: 1; min-width: 0; }
+    .codex-top { display: flex; align-items: center; gap: 4px; font-size: 14px; }
+    .codex-sub { font-size: 11px; color: var(--jade); margin-top: 4px; }
+    .codex-lore { font-size: 11px; color: var(--muted); margin-top: 6px; line-height: 1.45; }
+
+    .map-card.soon { opacity: 0.6; }
+    .map-status {
+      font-size: 11px;
+      padding: 4px 8px;
+      border-radius: 8px;
+      flex-shrink: 0;
+    }
+    .map-status.current { background: rgba(88, 201, 185, 0.2); color: var(--jade); }
+    .map-status.locked { background: rgba(231, 190, 99, 0.15); color: var(--gold); }
+    .map-status.soon { background: rgba(255, 255, 255, 0.08); color: var(--muted); }
+
+    /* Visual Sea Chart Map (山海舆图) */
+    .map-top-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+      margin-bottom: 8px;
+    }
+
+    .map-legend {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 10px;
+      color: var(--muted);
+    }
+
+    .leg-dot {
+      display: inline-block;
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      margin-right: 3px;
+      vertical-align: middle;
+    }
+
+    .leg-dot.open { background: var(--gold); box-shadow: 0 0 6px rgba(231, 190, 99, 0.7); }
+    .leg-dot.fog { background: #0c141c; border: 1px solid rgba(180, 200, 208, 0.45); }
+
+    .sea-chart-frame {
+      border-radius: 14px;
+      border: 1.5px solid rgba(231, 190, 99, 0.42);
+      overflow: hidden;
+      box-shadow: inset 0 0 24px rgba(0, 0, 0, 0.65), 0 8px 22px rgba(0, 0, 0, 0.45);
+      background: #080c16;
+      margin-bottom: 10px;
+    }
+
+    .sea-chart-svg {
+      display: block;
+      width: 100%;
+      height: auto;
+    }
+
+    @keyframes pulseRing {
+      0% { opacity: 0.9; }
+      50% { opacity: 0.3; }
+      100% { opacity: 0.9; }
+    }
+
+    .map-pulse-ring {
+      animation: pulseRing 2.1s ease-in-out infinite;
+    }
+
+    .map-detail-card {
+      background: rgba(18, 31, 40, 0.92);
+      border: 1px solid var(--border);
+      border-radius: 13px;
+      padding: 11px;
+    }
+
+    .map-detail-card.shadowed {
+      background: linear-gradient(180deg, rgba(11, 18, 26, 0.96), rgba(7, 11, 17, 0.98));
+      border-color: rgba(160, 182, 190, 0.26);
+    }
+
+    .map-detail-head {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    .map-detail-meta {
+      display: flex;
+      gap: 6px;
+      flex-wrap: wrap;
+      font-size: 11px;
+      color: var(--gold);
+      margin-top: 3px;
+    }
+
+    .map-detail-action {
+      margin-top: 10px;
+      display: flex;
+    }
+
+    .map-detail-action > button {
+      width: 100%;
+      padding: 10px;
+    }
+
+    /* M1 Debug Tuning & Save Manager Modals */
+    #debug-panel, #save-panel {
+      position: absolute;
+      left: 12px;
+      right: 12px;
+      bottom: 84px;
+      max-height: 78%;
+      overflow-y: auto;
+      background: rgba(11, 20, 27, 0.97);
+      border: 1.5px solid var(--gold);
+      border-radius: 16px;
+      padding: 13px;
+      z-index: 48;
+      box-shadow: 0 14px 36px rgba(0, 0, 0, 0.72);
+    }
+
+    .save-status-banner {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 9px 10px;
+      border-radius: 10px;
+      background: rgba(46, 118, 108, 0.22);
+      border: 1px solid rgba(88, 201, 185, 0.35);
+      margin-bottom: 10px;
+    }
+
+    .save-slot-list {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      margin-bottom: 10px;
+    }
+
+    .save-slot {
+      background: rgba(20, 34, 43, 0.88);
+      border: 1px solid rgba(255, 255, 255, 0.12);
+      border-radius: 11px;
+      padding: 9px 10px;
+    }
+
+    .save-slot.active {
+      border-color: var(--gold);
+      background: rgba(48, 42, 28, 0.55);
+    }
+
+    .save-slot-top {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-size: 12px;
+    }
+
+    .save-time {
+      font-size: 10px;
+      color: var(--muted);
+    }
+
+    .save-slot-meta {
+      font-size: 11px;
+      color: #c2ddd5;
+      margin-top: 4px;
+    }
+
+    .save-slot-btns {
+      display: flex;
+      gap: 6px;
+      margin-top: 7px;
+    }
+
+    .save-io-row {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 8px;
+    }
+
+    .file-label {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      text-align: center;
+    }
+
+    #btn-town-save {
+      padding: 7px 9px;
+      border-radius: 10px;
+      border: 1px solid rgba(231, 190, 99, 0.45);
+      background: rgba(255, 255, 255, 0.08);
+      color: #ffe7ac;
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+
+    .dbg-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 8px;
+      font-size: 13px;
+      font-weight: 700;
+      color: var(--gold);
+    }
+
+    .dbg-row {
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+      font-size: 11px;
+      color: #d3e5df;
+      margin-bottom: 7px;
+    }
+
+    .dbg-row input[type="range"] {
+      width: 100%;
+      accent-color: var(--gold);
+    }
+
+    .dbg-actions {
+      display: flex;
+      gap: 6px;
+      margin-top: 8px;
+      flex-wrap: wrap;
+    }
+  </style>
+</head>
+<body>
+  <div id="stage-wrap">
+    <canvas id="game-canvas" width="720" height="1280"></canvas>
+
+    <!-- Top-Left HUD (top-right capsule safe area reserved) -->
+    <div id="top-hud">
+      <div class="hud-pill">
+        <span class="hud-water" id="hud-water">青溪古渡</span>
+        <span>·</span>
+        <span class="hud-gold" id="hud-gold">60 文</span>
+        <span>·</span>
+        <span class="hud-bag" id="hud-bag">0/6</span>
+      </div>
+      <div class="dura-wrap">
+        <span id="hud-dura-text">线 100/100</span>
+        <div class="dura-bar"><div id="hud-dura-fill"></div></div>
+      </div>
+    </div>
+
+    <!-- Side tools below top-right safe zone -->
+    <div id="side-tools">
+      <button class="icon-btn" id="btn-mute" title="音效开关">🔊</button>
+      <button class="icon-btn" id="btn-save" title="存档管理">💾</button>
+      <button class="icon-btn" id="btn-debug" title="手感调参">⚙️</button>
+    </div>
+
+    <!-- Toast -->
+    <div id="toast-banner"></div>
+
+    <!-- Bottom One-Hand Dock -->
+    <div id="bottom-dock">
+      <div id="bait-strip"></div>
+      <div class="action-row">
+        <button class="btn-sub" id="btn-sub-left">山海鱼谱</button>
+        <button id="btn-primary">抛竿入水</button>
+        <button class="btn-sub town-btn" id="btn-town">
+          回青溪镇
+          <span class="badge-dot hidden" id="btn-town-badge"></span>
+        </button>
+      </div>
+    </div>
+
+    <!-- Start Overlay -->
+    <div id="start-overlay">
+      <div class="title-seal">国风奇幻 · 山海垂钓</div>
+      <h1 class="game-title">沧澜垂钓</h1>
+      <p class="game-sub">
+        一指抛竿控深诱灵鱼，按住收线、红光松手泄力。<br />
+        回青溪古镇与居民闲聊赠鱼赚折扣，换船换竿，一路直指太古神兽！
+      </p>
+      <button id="start">提竿出航</button>
+    </div>
+
+    <!-- Qingxi Town Hub Overlay -->
+    <div id="town-overlay" class="hidden">
+      <div class="town-header">
+        <div>
+          <div class="town-title">🏮 青溪古镇</div>
+          <div class="town-sub" id="town-summary">背包 0/6 · 存储箱 0/10</div>
+        </div>
+        <div class="town-gold-box">
+          <span id="town-gold">60 文</span>
+          <button id="btn-town-save" title="存档与备份">💾</button>
+          <button id="btn-sail-out">再次出航</button>
+        </div>
+      </div>
+
+      <div class="town-tabs">
+        <button class="town-tab active" data-town-tab="shops">商铺</button>
+        <button class="town-tab" data-town-tab="quests">
+          悬赏
+          <span class="badge-dot hidden" id="tab-quest-badge"></span>
+        </button>
+        <button class="town-tab" data-town-tab="bags">背箱</button>
+        <button class="town-tab" data-town-tab="codex">鱼谱</button>
+        <button class="town-tab" data-town-tab="map">舆图</button>
+      </div>
+
+      <div id="town-body"></div>
+    </div>
+
+    <!-- Save Manager Modal -->
+    <div id="save-panel" class="hidden">
+      <div class="dbg-head">
+        <span>💾 存档与备份（3 槽位 + JSON 导入导出）</span>
+        <button class="btn-mini" id="btn-save-close">关闭</button>
+      </div>
+      <div id="save-body"></div>
+    </div>
+
+    <!-- M1 Prototype Tuning HUD -->
+    <div id="debug-panel" class="hidden">
+      <div class="dbg-head">
+        <span>⚙️ M1 核心手感调参（实时生效）</span>
+        <button class="btn-mini" id="btn-debug-close">收起</button>
+      </div>
+      <div id="debug-body"></div>
+    </div>
+  </div>
+
+  <script type="module" src="./src/main.js"></script>
+</body>
+</html>

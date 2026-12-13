@@ -1,0 +1,1111 @@
+import { RODS, BOATS, BACKPACKS, STORAGE_BOXES, BAITS, getBaitById } from '../config/items.js';
+import { NPCS, getAffinityTier, getNpcById } from '../config/npcs.js';
+import { WATERS, getWaterById } from '../config/waters.js';
+import { FISH_SPECIES, RARITY_META, getFishById } from '../config/fish.js';
+import { MILESTONE_TRIALS } from '../config/quests.js';
+import { tuning, DEFAULT_TUNING, resetTuning } from '../config/tuning.js';
+import { getFishIllustrationUrl } from '../render/fishArtist.js';
+
+function formatTime(ts) {
+  if (!ts) return '未保存';
+  const d = new Date(ts);
+  const pad = (n) => String(n).padStart(2, '0');
+  return `${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+}
+
+export class TownUIController {
+  constructor(stateManager, audio, callbacks) {
+    this.sm = stateManager;
+    this.audio = audio;
+    this.callbacks = callbacks;
+
+    this.activeTab = 'shops'; // shops | bags | codex | map
+    this.selectedNpcId = 'laolu';
+    this.selectedMapWaterId = stateManager.state.currentWaterId || 'qingxi';
+    this.codexWaterFilter = 'all';
+    this.npcSpeech = {};
+    this.giftPickerNpcId = null;
+
+    this.elTown = document.getElementById('town-overlay');
+    this.elTownBody = document.getElementById('town-body');
+    this.elTownGold = document.getElementById('town-gold');
+    this.elTownSummary = document.getElementById('town-summary');
+    this.elDebugPanel = document.getElementById('debug-panel');
+    this.elSavePanel = document.getElementById('save-panel');
+    this.elSaveBody = document.getElementById('save-body');
+
+    this.bindStaticControls();
+    this.renderDebugPanel();
+  }
+
+  bindStaticControls() {
+    document.querySelectorAll('[data-town-tab]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        this.activeTab = btn.dataset.townTab;
+        this.giftPickerNpcId = null;
+        this.renderTown();
+      });
+    });
+
+    document.getElementById('btn-sail-out').addEventListener('click', () => {
+      this.closeTown();
+      this.callbacks.onSailOut?.();
+    });
+
+    document.getElementById('btn-town-save').addEventListener('click', () => {
+      this.openSavePanel();
+    });
+
+    document.getElementById('btn-debug-close').addEventListener('click', () => {
+      this.elDebugPanel.classList.add('hidden');
+    });
+
+    document.getElementById('btn-save-close').addEventListener('click', () => {
+      this.elSavePanel.classList.add('hidden');
+    });
+  }
+
+  openTown(defaultTab = 'shops') {
+    this.activeTab = defaultTab;
+    this.giftPickerNpcId = null;
+    this.elTown.classList.remove('hidden');
+    this.renderTown();
+  }
+
+  closeTown() {
+    this.elTown.classList.add('hidden');
+  }
+
+  isOpen() {
+    return !this.elTown.classList.contains('hidden') || !this.elSavePanel.classList.contains('hidden');
+  }
+
+  toggleDebug() {
+    this.elSavePanel.classList.add('hidden');
+    this.elDebugPanel.classList.toggle('hidden');
+    if (!this.elDebugPanel.classList.contains('hidden')) {
+      this.renderDebugPanel();
+    }
+  }
+
+  openSavePanel() {
+    this.elDebugPanel.classList.add('hidden');
+    this.elSavePanel.classList.remove('hidden');
+    this.renderSavePanel();
+  }
+
+  // ========== 存档管理面板（3 槽位手动保存/读档 + JSON 文件导出/导入） ==========
+  renderSavePanel() {
+    const slots = this.sm.getSlotSummaries();
+    const curSlot = this.sm.activeSlot;
+    const savedTime = formatTime(this.sm.state.lastSavedAt);
+
+    const slotCards = slots
+      .map((info) => {
+        if (info.empty) {
+          return `
+            <div class="save-slot ${info.active ? 'active' : ''}">
+              <div class="save-slot-top">
+                <strong>存档槽 ${info.slot} ${info.active ? '(当前)' : ''}</strong>
+                <span class="sub-tag">空槽位</span>
+              </div>
+              <div class="save-slot-btns">
+                <button class="btn-mini gold" data-save-to="${info.slot}">存到此处</button>
+              </div>
+            </div>
+          `;
+        }
+        return `
+          <div class="save-slot ${info.active ? 'active' : ''}">
+            <div class="save-slot-top">
+              <strong>存档槽 ${info.slot} ${info.active ? '· 当前使用' : ''}</strong>
+              <span class="save-time">${formatTime(info.lastSavedAt)}</span>
+            </div>
+            <div class="save-slot-meta">
+              ${info.waterName} · ${info.boatName} · ${info.gold} 文 · 图鉴 ${info.codexCount}/${FISH_SPECIES.length}
+            </div>
+            <div class="save-slot-btns">
+              <button class="btn-mini gold" data-save-to="${info.slot}">覆盖保存</button>
+              ${!info.active ? `<button class="btn-mini" data-load-slot="${info.slot}">读取此档</button>` : ''}
+              <button class="btn-mini danger" data-del-slot="${info.slot}">清空</button>
+            </div>
+          </div>
+        `;
+      })
+      .join('');
+
+    this.elSaveBody.innerHTML = `
+      <div class="save-status-banner">
+        <div>
+          <div class="shop-item-name">✅ 自动存档运行中（槽位 ${curSlot}）</div>
+          <div class="shop-item-desc">最近保存：${savedTime}</div>
+        </div>
+        <button class="btn-gold small" id="btn-quick-save">立即保存</button>
+      </div>
+      <div class="save-slot-list">${slotCards}</div>
+      <div class="save-io-row">
+        <button class="btn-soft" id="btn-export-save">📤 导出备份文件 (.json)</button>
+        <label class="btn-soft file-label">
+          📥 导入存档文件
+          <input type="file" id="inp-import-save" accept=".json,application/json" style="display:none;" />
+        </label>
+      </div>
+    `;
+
+    document.getElementById('btn-quick-save').addEventListener('click', () => {
+      const res = this.sm.saveToSlot(this.sm.activeSlot);
+      this.audio.playCoin();
+      this.callbacks.onToast?.(res.ok ? `已手动保存至存档槽 ${this.sm.activeSlot}！` : res.msg);
+      this.renderSavePanel();
+    });
+
+    this.elSaveBody.querySelectorAll('[data-save-to]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const slot = Number(btn.dataset.saveTo);
+        this.sm.activeSlot = slot;
+        const res = this.sm.saveToSlot(slot);
+        this.audio.playCoin();
+        this.callbacks.onToast?.(res.ok ? `已保存至存档槽 ${slot}！` : res.msg);
+        this.renderSavePanel();
+      });
+    });
+
+    this.elSaveBody.querySelectorAll('[data-load-slot]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const slot = Number(btn.dataset.loadSlot);
+        const res = this.sm.switchSlot(slot);
+        if (res.ok) {
+          this.audio.playJig();
+          this.callbacks.onSelectWater?.(this.sm.state.currentWaterId);
+          this.callbacks.onToast?.(`已读取存档槽 ${slot}（${this.sm.getCurrentWater().name}）`);
+          this.renderSavePanel();
+          this.renderTown();
+        }
+      });
+    });
+
+    this.elSaveBody.querySelectorAll('[data-del-slot]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const slot = Number(btn.dataset.delSlot);
+        this.sm.deleteSlot(slot);
+        this.callbacks.onSelectWater?.(this.sm.state.currentWaterId);
+        this.callbacks.onToast?.(`已清空存档槽 ${slot}`);
+        this.renderSavePanel();
+        this.renderTown();
+      });
+    });
+
+    document.getElementById('btn-export-save').addEventListener('click', () => {
+      const json = this.sm.exportSaveJson();
+      const blob = new Blob([json], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `canglan-save-slot${this.sm.activeSlot}.json`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+      this.callbacks.onToast?.('存档备份已导出下载！');
+    });
+
+    document.getElementById('inp-import-save').addEventListener('change', (e) => {
+      const file = e.target.files?.[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = () => {
+        const res = this.sm.importSaveJson(String(reader.result || ''));
+        if (res.ok) {
+          this.audio.playCatchFanfare(false);
+          this.callbacks.onSelectWater?.(this.sm.state.currentWaterId);
+          this.renderSavePanel();
+          this.renderTown();
+        }
+        this.callbacks.onToast?.(res.msg);
+      };
+      reader.readAsText(file);
+    });
+  }
+
+  renderTown() {
+    if (this.elTown.classList.contains('hidden')) return;
+    const s = this.sm.state;
+    this.elTownGold.textContent = `${s.gold} 文`;
+    this.elTownSummary.textContent = `背包 ${s.backpack.length}/${this.sm.getBackpackGear().capacity} · 存箱 ${s.storage.length}/${this.sm.getStorageGear().capacity}`;
+
+    document.querySelectorAll('[data-town-tab]').forEach((btn) => {
+      btn.classList.toggle('active', btn.dataset.townTab === this.activeTab);
+    });
+
+    const claimCount = this.sm.getClaimableQuestCount();
+    const questBadge = document.getElementById('tab-quest-badge');
+    if (questBadge) {
+      questBadge.textContent = claimCount > 0 ? String(claimCount) : '';
+      questBadge.classList.toggle('hidden', claimCount <= 0);
+    }
+
+    if (this.activeTab === 'shops') this.renderShopsTab();
+    else if (this.activeTab === 'quests') this.renderQuestsTab();
+    else if (this.activeTab === 'bags') this.renderBagsTab();
+    else if (this.activeTab === 'codex') this.renderCodexTab();
+    else if (this.activeTab === 'map') this.renderMapTab();
+  }
+
+  // ========== TAB 1B: 青溪悬赏委托 & 渔夫段位 & 山海试炼 ==========
+  renderRewardChips(r) {
+    const chips = [];
+    if (r.gold) chips.push(`<span class="rew-chip gold">🪙 ${r.gold}文</span>`);
+    if (r.baitId && r.baitQty) chips.push(`<span class="rew-chip bait">🪱 ${getBaitById(r.baitId).name}×${r.baitQty}</span>`);
+    if (r.affinityNpc && r.affinity) chips.push(`<span class="rew-chip aff">♥ ${getNpcById(r.affinityNpc).name}+${r.affinity}</span>`);
+    if (r.allAffinity) chips.push(`<span class="rew-chip aff">♥ 全镇+${r.allAffinity}</span>`);
+    if (r.xp) chips.push(`<span class="rew-chip xp">🏅 渔心印+${r.xp}</span>`);
+    return chips.join('');
+  }
+
+  renderQuestsTab() {
+    this.sm.ensureDailyQuests({ silent: true });
+    const s = this.sm.state;
+    const rankInfo = this.sm.getAnglerRank();
+    const curRank = rankInfo.current;
+    const nextRank = rankInfo.next;
+    const xpPct = nextRank
+      ? Math.min(100, Math.round(((rankInfo.xp - curRank.minXp) / Math.max(1, nextRank.minXp - curRank.minXp)) * 100))
+      : 100;
+
+    const effTrips = s.effectiveTripsForRefresh || 0;
+    const canRefresh = effTrips >= 2;
+
+    const dailyHtml = (s.dailyQuests || [])
+      .map((q) => {
+        const npc = getNpcById(q.npcId);
+        const ready = this.sm.isDailyQuestReady(q);
+        const isDeliver = q.type === 'deliver_fish';
+        const curProg = isDeliver ? (q.claimed || this.sm.hasFishOwned(q.fishId) ? 1 : 0) : Math.min(q.target, q.progress || 0);
+        const pct = Math.round((curProg / Math.max(1, q.target)) * 100);
+
+        let btnHtml = '';
+        if (q.claimed) {
+          btnHtml = `<span class="quest-done-tag">✓ 已领奖</span>`;
+        } else if (ready) {
+          btnHtml = `<button class="btn-gold small" data-claim-daily="${q.id}">${isDeliver ? '交付鲜鱼领奖' : '领取赏赐'}</button>`;
+        } else {
+          btnHtml = `<span class="quest-prog-tag">${curProg}/${q.target}</span>`;
+        }
+
+        return `
+          <div class="quest-card ${ready ? 'ready' : ''} ${q.claimed ? 'done' : ''}">
+            <div class="quest-top">
+              <div class="quest-title-wrap">
+                <span class="quest-ava">${npc.avatar}</span>
+                <div>
+                  <div class="shop-item-name">${q.title} <span class="sub-tag">· ${npc.name}</span></div>
+                  <div class="shop-item-desc">${q.desc}</div>
+                </div>
+              </div>
+              ${btnHtml}
+            </div>
+            <div class="quest-bar"><div class="quest-bar-fill" style="width:${pct}%"></div></div>
+            <div class="quest-rewards">${this.renderRewardChips(q.reward)}</div>
+          </div>
+        `;
+      })
+      .join('');
+
+    // Sort trials: claimable first -> active -> claimed
+    const sortedTrials = [...MILESTONE_TRIALS].sort((a, b) => {
+      const aClaimed = Boolean(s.claimedTrials[a.id]);
+      const bClaimed = Boolean(s.claimedTrials[b.id]);
+      const aReady = !aClaimed && a.check(s).cur >= a.check(s).target;
+      const bReady = !bClaimed && b.check(s).cur >= b.check(s).target;
+      const score = (c, r) => (r ? 0 : c ? 2 : 1);
+      return score(aClaimed, aReady) - score(bClaimed, bReady);
+    });
+
+    const trialsHtml = sortedTrials
+      .map((t) => {
+        const claimed = Boolean(s.claimedTrials[t.id]);
+        const { cur, target } = t.check(s);
+        const ready = !claimed && cur >= target;
+        const pct = Math.min(100, Math.round((cur / Math.max(1, target)) * 100));
+
+        let btnHtml = '';
+        if (claimed) btnHtml = `<span class="quest-done-tag">✓ 已达成</span>`;
+        else if (ready) btnHtml = `<button class="btn-gold small" data-claim-trial="${t.id}">领取试炼奖</button>`;
+        else btnHtml = `<span class="quest-prog-tag">${cur}/${target}</span>`;
+
+        return `
+          <div class="quest-card ${ready ? 'ready' : ''} ${claimed ? 'done' : ''}">
+            <div class="quest-top">
+              <div>
+                <div class="shop-item-name">📜 ${t.title}</div>
+                <div class="shop-item-desc">${t.desc}</div>
+              </div>
+              ${btnHtml}
+            </div>
+            <div class="quest-bar"><div class="quest-bar-fill" style="width:${pct}%"></div></div>
+            <div class="quest-rewards">${this.renderRewardChips(t.reward)}</div>
+          </div>
+        `;
+      })
+      .join('');
+
+    this.elTownBody.innerHTML = `
+      <div class="rank-card">
+        <div class="rank-head">
+          <div>
+            <div class="rank-title">🏅 渔夫段位 Lv.${curRank.level}【${curRank.title}】</div>
+            <div class="rank-sub">完成居民委托与山海试炼可积攒渔心印，稳步强化垂钓技艺</div>
+          </div>
+          <span class="rank-xp">${rankInfo.xp}${nextRank ? `/${nextRank.minXp}` : ' MAX'}</span>
+        </div>
+        <div class="aff-bar"><div class="aff-fill" style="width:${xpPct}%"></div></div>
+        <div class="rank-perks">
+          <span>张力容错 <strong>+${Math.round(curRank.tensionBonus * 100)}%</strong></span>
+          <span>稀有遇率 <strong>+${Math.round(curRank.rareBonus * 100)}%</strong></span>
+          <span>鱼线耐久 <strong>+${curRank.durabilityBonus}</strong></span>
+        </div>
+      </div>
+
+      <div class="bag-header-row">
+        <div class="shop-section-title" style="margin:0;">📋 居民日常委托（每日刷新）</div>
+        <button class="btn-mini ${canRefresh ? 'gold' : ''}" id="btn-refresh-quests">
+          ${canRefresh ? '🔄 免费刷新委托' : `出航钓获 ${effTrips}/2 趟可刷新`}
+        </button>
+      </div>
+      <div class="shop-list">${dailyHtml}</div>
+
+      <div class="shop-section-title" style="margin-top:14px;">⛰️ 山海试炼（长期晋升里程碑）</div>
+      <div class="shop-list">${trialsHtml}</div>
+    `;
+
+    const refreshBtn = document.getElementById('btn-refresh-quests');
+    if (refreshBtn) {
+      refreshBtn.addEventListener('click', () => {
+        const res = this.sm.refreshDailyQuests();
+        if (res.ok) this.audio.playJig();
+        this.callbacks.onToast?.(res.msg);
+        this.renderTown();
+      });
+    }
+
+    this.elTownBody.querySelectorAll('[data-claim-daily]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const res = this.sm.claimDailyQuest(btn.dataset.claimDaily);
+        if (res.ok) {
+          this.audio.playCatchFanfare(Boolean(res.rankedUp));
+          const rankMsg = res.rankedUp ? ` 🎉 晋升【${res.rankedUp.title}】！` : '';
+          this.callbacks.onToast?.(`委托完成：${res.summary}${rankMsg}`);
+          this.renderTown();
+        } else {
+          this.callbacks.onToast?.(res.msg);
+        }
+      });
+    });
+
+    this.elTownBody.querySelectorAll('[data-claim-trial]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const res = this.sm.claimMilestoneTrial(btn.dataset.claimTrial);
+        if (res.ok) {
+          this.audio.playCatchFanfare(true);
+          const rankMsg = res.rankedUp ? ` 🎉 晋升【${res.rankedUp.title}】！` : '';
+          this.callbacks.onToast?.(`试炼达成：${res.summary}${rankMsg}`);
+          this.renderTown();
+        } else {
+          this.callbacks.onToast?.(res.msg);
+        }
+      });
+    });
+  }
+
+  // ========== TAB 1: 青溪古镇商铺 + 居民好感度折扣 ==========
+  renderShopsTab() {
+    const s = this.sm.state;
+    const npcButtons = NPCS.map((npc) => {
+      const info = this.sm.getNpcAffinityInfo(npc.id);
+      const discText = info.current.discount > 0 ? `${Math.round((1 - info.current.discount) * 100)}折` : '原价';
+      const active = npc.id === this.selectedNpcId ? 'active' : '';
+      return `
+        <button class="npc-pill ${active}" data-select-npc="${npc.id}">
+          <span class="npc-ava">${npc.avatar}</span>
+          <span class="npc-pill-name">${npc.name}</span>
+          <span class="npc-pill-tag">${info.current.title}·${discText}</span>
+        </button>
+      `;
+    }).join('');
+
+    const npc = NPCS.find((n) => n.id === this.selectedNpcId) || NPCS[0];
+    const affInfo = this.sm.getNpcAffinityInfo(npc.id);
+    const nextNeed = affInfo.next ? affInfo.next.minAffinity : affInfo.current.minAffinity;
+    const prevBase = affInfo.current.minAffinity;
+    const pct = affInfo.next
+      ? Math.min(100, Math.round(((affInfo.affinity - prevBase) / Math.max(1, nextNeed - prevBase)) * 100))
+      : 100;
+    const discPct = Math.round(affInfo.current.discount * 100);
+    const chatted = s.npcChattedThisTrip[npc.id];
+    const speech = this.npcSpeech[npc.id] || npc.greeting;
+    const totalGiftable = s.backpack.length + s.storage.length;
+
+    let giftHtml = '';
+    if (this.giftPickerNpcId === npc.id) {
+      const candidates = [
+        ...s.backpack.map((c) => ({ ...c, source: 'backpack' })),
+        ...s.storage.map((c) => ({ ...c, source: 'storage' })),
+      ];
+      if (candidates.length === 0) {
+        giftHtml = `<div class="gift-box muted">背包和存储箱里暂时没有鲜鱼可赠，先出海钓几尾吧！</div>`;
+      } else {
+        giftHtml = `
+          <div class="gift-box">
+            <div class="gift-title">选一尾鲜鱼赠予${npc.name}（偏好鱼涨 1.5 倍好感）：</div>
+            <div class="gift-list">
+              ${candidates
+                .slice(0, 14)
+                .map((c) => {
+                  const sp = getFishById(c.fishId);
+                  const loved = npc.favoriteFishIds.includes(c.fishId);
+                  return `
+                    <button class="gift-chip ${loved ? 'loved' : ''}" data-gift-uid="${c.uid}" data-gift-src="${c.source}">
+                      ${sp?.name || '鲜鱼'} ${c.weight}斤 ${loved ? '♥喜' : ''}
+                    </button>
+                  `;
+                })
+                .join('')}
+            </div>
+          </div>
+        `;
+      }
+    }
+
+    let shopItemsHtml = '';
+    if (npc.id === 'laolu') {
+      shopItemsHtml += this.renderUpgradeCard('rod', '钓竿升级', RODS, s.rodLevel, 'laolu');
+      shopItemsHtml += this.renderUpgradeCard('backpack', '随身背包（鱼护）', BACKPACKS, s.backpackLevel, 'laolu');
+    } else if (npc.id === 'amu') {
+      shopItemsHtml += this.renderUpgradeCard('boat', '船只造坊', BOATS, s.boatLevel, 'amu');
+      shopItemsHtml += this.renderUpgradeCard('storage', '镇上存储箱', STORAGE_BOXES, s.storageLevel, 'amu');
+    } else if (npc.id === 'linniang') {
+      const sellCount = s.backpack.length;
+      const linBonus = Math.round(getAffinityTier(s.npcAffinity.linniang || 0).current.discount * 75);
+      shopItemsHtml += `
+        <div class="shop-card highlight-card">
+          <div class="shop-card-top">
+            <div>
+              <div class="shop-item-name">鲜鱼收购柜台</div>
+              <div class="shop-item-desc">一键售卖随身背包中的 ${sellCount} 尾鲜鱼${linBonus > 0 ? `（林娘情分额外 +${linBonus}% 收价）` : ''}</div>
+            </div>
+            <button class="btn-gold" id="btn-lin-sell-all" ${sellCount === 0 ? 'disabled' : ''}>全部卖出</button>
+          </div>
+        </div>
+      `;
+      for (const bait of BAITS) {
+        const finalPrice = this.sm.getNpcPrice('linniang', bait.price);
+        const hasDisc = finalPrice < bait.price;
+        const owned = s.baits[bait.id] || 0;
+        shopItemsHtml += `
+          <div class="shop-card">
+            <div class="shop-card-top">
+              <div>
+                <div class="shop-item-name">
+                  <span class="bait-dot" style="background:${bait.color}"></span>
+                  ${bait.name} <span class="sub-tag">×${bait.bundle}份</span>
+                  <span class="owned-tag">现有 ${owned}</span>
+                </div>
+                <div class="shop-item-desc">适用：${bait.depthHint} · ${bait.desc}</div>
+              </div>
+              <button class="btn-buy" data-buy-bait="${bait.id}">
+                ${hasDisc ? `<span class="old-price">${bait.price}</span>` : ''}${finalPrice} 文
+              </button>
+            </div>
+          </div>
+        `;
+      }
+    }
+
+    this.elTownBody.innerHTML = `
+      <div class="npc-selector">${npcButtons}</div>
+      <div class="npc-card">
+        <div class="npc-header">
+          <div class="npc-avatar-lg">${npc.avatar}</div>
+          <div class="npc-meta">
+            <div class="npc-title-row">
+              <strong>${npc.name}</strong>
+              <span class="shop-badge">${npc.shopName}</span>
+            </div>
+            <div class="npc-role">${npc.role}</div>
+            <div class="aff-row">
+              <span>好感 Lv.${affInfo.current.level}【${affInfo.current.title}】${discPct > 0 ? `· 全店 -${discPct}%` : '· 满30好感享95折'}</span>
+              <span>${affInfo.affinity}${affInfo.next ? `/${affInfo.next.minAffinity}` : ' MAX'}</span>
+            </div>
+            <div class="aff-bar"><div class="aff-fill" style="width:${pct}%"></div></div>
+          </div>
+        </div>
+        <div class="npc-speech">${speech}</div>
+        <div class="npc-actions">
+          <button class="btn-soft" id="btn-npc-chat">${chatted ? '再聊几句（本趟已涨好感）' : '💬 闲聊对话（好感 +12）'}</button>
+          <button class="btn-soft" id="btn-npc-gift">🐟 赠鱼示好 (${totalGiftable})</button>
+        </div>
+        ${giftHtml}
+      </div>
+      <div class="shop-section-title">${npc.shopName}货架</div>
+      <div class="shop-list">${shopItemsHtml}</div>
+    `;
+
+    this.elTownBody.querySelectorAll('[data-select-npc]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        this.selectedNpcId = btn.dataset.selectNpc;
+        this.giftPickerNpcId = null;
+        this.renderTown();
+      });
+    });
+
+    const chatBtn = document.getElementById('btn-npc-chat');
+    if (chatBtn) {
+      chatBtn.addEventListener('click', () => {
+        const res = this.sm.chatWithNpc(npc.id);
+        this.npcSpeech[npc.id] = res.line;
+        if (res.gain > 0) {
+          this.audio.playJig();
+          this.callbacks.onToast?.(`与${npc.name}相谈甚欢，好感度 +${res.gain}！`);
+        }
+        this.renderTown();
+      });
+    }
+
+    const giftBtn = document.getElementById('btn-npc-gift');
+    if (giftBtn) {
+      giftBtn.addEventListener('click', () => {
+        this.giftPickerNpcId = this.giftPickerNpcId === npc.id ? null : npc.id;
+        this.renderTown();
+      });
+    }
+
+    this.elTownBody.querySelectorAll('[data-gift-uid]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const uid = Number(btn.dataset.giftUid);
+        const src = btn.dataset.giftSrc;
+        const res = this.sm.giftFishToNpc(npc.id, uid, src);
+        if (res.ok) {
+          this.npcSpeech[npc.id] = res.reply;
+          this.giftPickerNpcId = null;
+          this.audio.playCoin();
+          this.callbacks.onToast?.(
+            `赠予${npc.name}【${res.fishName}】，好感 +${res.gain}${res.loved ? '（正中喜好！）' : ''}`
+          );
+          this.renderTown();
+        }
+      });
+    });
+
+    const sellAllBtn = document.getElementById('btn-lin-sell-all');
+    if (sellAllBtn) {
+      sellAllBtn.addEventListener('click', () => {
+        const res = this.sm.sellAllBackpack();
+        if (res.ok) {
+          this.audio.playCoin();
+          this.callbacks.onToast?.(`售出 ${res.count} 尾鲜鱼，进账 ${res.earned} 文！`);
+          this.renderTown();
+        }
+      });
+    }
+
+    this.elTownBody.querySelectorAll('[data-buy-bait]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const res = this.sm.buyBait(btn.dataset.buyBait);
+        if (res.ok) this.audio.playCoin();
+        this.callbacks.onToast?.(res.msg);
+        this.renderTown();
+      });
+    });
+
+    this.elTownBody.querySelectorAll('[data-buy-upgrade]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const res = this.sm.buyUpgrade(btn.dataset.buyUpgrade);
+        if (res.ok) this.audio.playCatchFanfare(false);
+        this.callbacks.onToast?.(res.msg);
+        this.renderTown();
+      });
+    });
+  }
+
+  renderUpgradeCard(kind, title, list, currentLevel, npcId) {
+    const cur = list[currentLevel];
+    const next = list[currentLevel + 1];
+    if (!next) {
+      return `
+        <div class="shop-card maxed">
+          <div class="shop-item-name">${title}：${cur.name} <span class="owned-tag">已满阶</span></div>
+          <div class="shop-item-desc">${cur.desc}</div>
+        </div>
+      `;
+    }
+    const finalPrice = this.sm.getNpcPrice(npcId, next.price);
+    const hasDisc = finalPrice < next.price;
+    return `
+      <div class="shop-card">
+        <div class="shop-card-top">
+          <div>
+            <div class="shop-item-name">${title} → <strong>${next.name}</strong> <span class="sub-tag">Lv.${next.level}/${list.length - 1}</span></div>
+            <div class="shop-item-desc">当前：${cur.name}${next.unlockText ? ` · <strong>${next.unlockText}</strong>` : ''}</div>
+            <div class="shop-item-desc">${next.desc}</div>
+          </div>
+          <button class="btn-buy" data-buy-upgrade="${kind}">
+            ${hasDisc ? `<span class="old-price">${next.price}</span>` : ''}${finalPrice} 文
+          </button>
+        </div>
+      </div>
+    `;
+  }
+
+  // ========== TAB 2: 随身背包 ↔ 镇上存储箱 ==========
+  renderBagsTab() {
+    const s = this.sm.state;
+    const bpCap = this.sm.getBackpackGear().capacity;
+    const stCap = this.sm.getStorageGear().capacity;
+
+    const renderList = (items, source) => {
+      if (items.length === 0) {
+        return `<div class="empty-tip">${source === 'backpack' ? '随身背包空空如也，出海甩几竿吧！' : '存储箱暂无珍藏，可把稀有鱼或赠礼存进这里。'}</div>`;
+      }
+      return items
+        .map((c) => {
+          const sp = getFishById(c.fishId);
+          const meta = RARITY_META[sp?.rarity || 'common'];
+          const stars = '★'.repeat(c.stars);
+          const thumb = sp ? getFishIllustrationUrl(sp, 92, 46) : '';
+          return `
+            <div class="fish-row">
+              <div class="fish-row-left">
+                ${thumb ? `<img class="fish-thumb" src="${thumb}" alt="${sp.name}" />` : ''}
+                <div>
+                  <div class="fish-row-name">
+                    <span class="rarity-tag" style="color:${meta.color};background:${meta.badgeBg}">${meta.label}</span>
+                    ${sp?.name || '未知鱼'} <span class="star-txt">${stars}</span>
+                  </div>
+                  <div class="fish-row-sub">${c.weight} 斤 · 估价 ${c.price} 文</div>
+                </div>
+              </div>
+              <div class="fish-row-btns">
+                ${
+                  source === 'backpack'
+                    ? `<button class="btn-mini" data-move-store="${c.uid}">存箱</button>`
+                    : `<button class="btn-mini" data-move-pack="${c.uid}">取出</button>`
+                }
+                <button class="btn-mini gold" data-sell-uid="${c.uid}" data-sell-src="${source}">卖</button>
+              </div>
+            </div>
+          `;
+        })
+        .join('');
+    };
+
+    this.elTownBody.innerHTML = `
+      <div class="bag-header-row">
+        <div class="shop-section-title">🎒 随身背包（${this.sm.getBackpackGear().name} ${s.backpack.length}/${bpCap}）</div>
+        <button class="btn-gold small" id="btn-bag-sell-all" ${s.backpack.length === 0 ? 'disabled' : ''}>一键卖出背包</button>
+      </div>
+      <div class="fish-list">${renderList(s.backpack, 'backpack')}</div>
+
+      <div class="bag-header-row" style="margin-top:14px;">
+        <div class="shop-section-title">📦 镇上存储箱（${this.sm.getStorageGear().name} ${s.storage.length}/${stCap}）</div>
+      </div>
+      <div class="fish-list">${renderList(s.storage, 'storage')}</div>
+    `;
+
+    const sellAll = document.getElementById('btn-bag-sell-all');
+    if (sellAll) {
+      sellAll.addEventListener('click', () => {
+        const res = this.sm.sellAllBackpack();
+        if (res.ok) {
+          this.audio.playCoin();
+          this.callbacks.onToast?.(`卖出 ${res.count} 尾鲜鱼，获得 ${res.earned} 文！`);
+          this.renderTown();
+        }
+      });
+    }
+
+    this.elTownBody.querySelectorAll('[data-move-store]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const res = this.sm.moveToStorage(Number(btn.dataset.moveStore));
+        if (!res.ok) this.callbacks.onToast?.(res.msg);
+        this.renderTown();
+      });
+    });
+
+    this.elTownBody.querySelectorAll('[data-move-pack]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const res = this.sm.moveToBackpack(Number(btn.dataset.movePack));
+        if (!res.ok) this.callbacks.onToast?.(res.msg);
+        this.renderTown();
+      });
+    });
+
+    this.elTownBody.querySelectorAll('[data-sell-uid]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const res = this.sm.sellCatch(Number(btn.dataset.sellUid), btn.dataset.sellSrc);
+        if (res.ok) {
+          this.audio.playCoin();
+          this.callbacks.onToast?.(`售出获得 ${res.earned} 文`);
+          this.renderTown();
+        }
+      });
+    });
+  }
+
+  // ========== TAB 3: 山海鱼谱（42 种鱼 · 按水域筛选 + 写实工笔插画） ==========
+  renderCodexTab() {
+    const codex = this.sm.state.codex;
+    const foundCount = Object.keys(codex).length;
+
+    const filterPills = [
+      { id: 'all', label: '全部海域' },
+      ...WATERS.map((w) => ({ id: w.id, label: w.name.slice(0, 2) })),
+    ]
+      .map(
+        (f) => `
+          <button class="codex-filter ${this.codexWaterFilter === f.id ? 'active' : ''}" data-codex-filter="${f.id}">
+            ${f.label}
+          </button>
+        `
+      )
+      .join('');
+
+    const visibleSpecies =
+      this.codexWaterFilter === 'all'
+        ? FISH_SPECIES
+        : FISH_SPECIES.filter((f) => f.waterId === this.codexWaterFilter);
+
+    const cards = visibleSpecies
+      .map((sp) => {
+        const rec = codex[sp.id];
+        const meta = RARITY_META[sp.rarity] || RARITY_META.common;
+        const waterName = WATERS.find((w) => w.id === sp.waterId)?.name || '';
+        const thumb = getFishIllustrationUrl(sp, 116, 56);
+
+        if (!rec) {
+          return `
+            <div class="codex-card locked">
+              <div class="codex-row">
+                <img class="codex-img silhouette" src="${thumb}" alt="未解锁剪影" />
+                <div class="codex-info">
+                  <div class="codex-top">
+                    <span class="rarity-tag" style="color:${meta.color};background:${meta.badgeBg}">${meta.label}</span>
+                    <strong>？？？</strong>
+                  </div>
+                  <div class="codex-sub">出没：${waterName} · ${sp.minDepth.toFixed(0)}-${sp.maxDepth.toFixed(0)}m</div>
+                </div>
+              </div>
+            </div>
+          `;
+        }
+        return `
+          <div class="codex-card">
+            <div class="codex-row">
+              <img class="codex-img" src="${thumb}" alt="${sp.name}" />
+              <div class="codex-info">
+                <div class="codex-top">
+                  <span class="rarity-tag" style="color:${meta.color};background:${meta.badgeBg}">${meta.label}</span>
+                  <strong>${sp.name}</strong>
+                  <span class="star-txt">${'★'.repeat(rec.bestStars)}</span>
+                </div>
+                <div class="codex-sub">${waterName} · 纪录 ${rec.maxWeight.toFixed(2)} 斤 · ${rec.count} 尾</div>
+              </div>
+            </div>
+            <div class="codex-lore">${sp.lore}</div>
+          </div>
+        `;
+      })
+      .join('');
+
+    this.elTownBody.innerHTML = `
+      <div class="shop-section-title">📜 山海鱼谱（已收录 ${foundCount} / ${FISH_SPECIES.length} 种）</div>
+      <div class="codex-filter-bar">${filterPills}</div>
+      <div class="codex-grid">${cards}</div>
+    `;
+
+    this.elTownBody.querySelectorAll('[data-codex-filter]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        this.codexWaterFilter = btn.dataset.codexFilter;
+        this.renderTown();
+      });
+    });
+  }
+
+  // ========== TAB 4: 山海舆图（全部 7 大海域可解锁探索 + 未解锁阴影迷雾） ==========
+  renderMapTab() {
+    const curId = this.sm.state.currentWaterId;
+    if (!WATERS.some((w) => w.id === this.selectedMapWaterId)) {
+      this.selectedMapWaterId = curId;
+    }
+    const inspected = WATERS.find((w) => w.id === this.selectedMapWaterId) || WATERS[0];
+
+    let routeSegmentsSvg = '';
+    for (let i = 0; i < WATERS.length - 1; i++) {
+      const a = WATERS[i];
+      const b = WATERS[i + 1];
+      const segUnlocked = this.sm.isWaterUnlocked(a.id) && this.sm.isWaterUnlocked(b.id);
+      const mx = (a.mapPos.x + b.mapPos.x) / 2 + (i % 2 === 0 ? 18 : -18);
+      const my = (a.mapPos.y + b.mapPos.y) / 2;
+      routeSegmentsSvg += `
+        <path
+          d="M ${a.mapPos.x} ${a.mapPos.y} Q ${mx} ${my} ${b.mapPos.x} ${b.mapPos.y}"
+          fill="none"
+          stroke="${segUnlocked ? '#e7be63' : 'rgba(130, 155, 165, 0.24)'}"
+          stroke-width="${segUnlocked ? '2.6' : '2'}"
+          stroke-dasharray="${segUnlocked ? '6 4' : '4 7'}"
+          stroke-linecap="round"
+        />
+      `;
+    }
+
+    const nodesSvg = WATERS.map((w, idx) => {
+      const unlocked = this.sm.isWaterUnlocked(w.id);
+      const isCur = w.id === curId;
+      const isSel = w.id === inspected.id;
+      const { x, y } = w.mapPos;
+      const isFinalBoss = w.id === 'guixu';
+
+      if (unlocked) {
+        return `
+          <g class="map-node unlocked ${isSel ? 'selected' : ''}" data-inspect-water="${w.id}" style="cursor:pointer;">
+            <circle cx="${x}" cy="${y}" r="${isCur ? 30 : 25}" fill="${w.palette.accent}" opacity="0.2" />
+            ${
+              isCur
+                ? `<circle cx="${x}" cy="${y}" r="24" fill="none" stroke="#f5d37f" stroke-width="1.8" stroke-dasharray="4 3" class="map-pulse-ring" />`
+                : ''
+            }
+            ${
+              isSel
+                ? `<circle cx="${x}" cy="${y}" r="21" fill="none" stroke="#fff7df" stroke-width="2.2" />`
+                : ''
+            }
+            <circle cx="${x}" cy="${y}" r="15" fill="${w.palette.waterTop || '#4e8a80'}" stroke="#f0cf85" stroke-width="2" />
+            <path d="M ${x - 8} ${y + 3} Q ${x - 2} ${y - 7} ${x + 2} ${y - 1} Q ${x + 5} ${y - 5} ${x + 9} ${y + 3} Z" fill="#182b33" opacity="0.78" />
+            ${isCur ? `<text x="${x}" y="${y + 4}" text-anchor="middle" font-size="12">⛵</text>` : ''}
+            <rect x="${x - 39}" y="${y + 18}" width="78" height="19" rx="9" fill="rgba(11, 22, 30, 0.88)" stroke="rgba(231,190,99,0.58)" stroke-width="1" />
+            <text x="${x}" y="${y + 31}" text-anchor="middle" fill="#fff6dc" font-size="11" font-weight="700">${w.name}</text>
+          </g>
+        `;
+      }
+
+      const cloudR = isFinalBoss ? 52 : 40;
+      const labelText = idx >= 2 ? `迷雾 · ${w.name.slice(0, 4)}` : `阴影 · ${w.name}`;
+      return `
+        <g class="map-node locked ${isSel ? 'selected' : ''}" data-inspect-water="${w.id}" style="cursor:pointer;">
+          <g filter="url(#ink-shadow-blur)" opacity="0.96">
+            <ellipse cx="${x}" cy="${y + 2}" rx="${cloudR + 18}" ry="${cloudR * 0.78}" fill="#020509" />
+            <circle cx="${x - 26}" cy="${y - 4}" r="${cloudR * 0.6}" fill="#050b12" />
+            <circle cx="${x + 26}" cy="${y - 3}" r="${cloudR * 0.56}" fill="#040910" />
+            <circle cx="${x + 4}" cy="${y + 12}" r="${cloudR * 0.54}" fill="#020509" />
+          </g>
+          <path
+            d="M ${x - 38} ${y + 6} Q ${x - 24} ${y - 22} ${x} ${y - 16} Q ${x + 24} ${y - 22} ${x + 38} ${y + 6}"
+            fill="none"
+            stroke="rgba(165, 190, 202, 0.16)"
+            stroke-width="2"
+            stroke-linecap="round"
+          />
+          ${
+            isSel
+              ? `<circle cx="${x}" cy="${y}" r="22" fill="none" stroke="rgba(231,190,99,0.75)" stroke-width="1.8" stroke-dasharray="4 3" />`
+              : ''
+          }
+          ${
+            isFinalBoss
+              ? `<circle cx="${x}" cy="${y}" r="26" fill="none" stroke="rgba(231,190,99,0.22)" stroke-width="1.5" stroke-dasharray="6 5" />`
+              : ''
+          }
+          <circle cx="${x}" cy="${y}" r="14" fill="#0a121a" stroke="rgba(160, 182, 190, 0.3)" stroke-width="1.5" />
+          <text x="${x}" y="${y + 4}" text-anchor="middle" fill="rgba(195, 210, 216, 0.68)" font-size="11">${isFinalBoss ? '🐉' : '🔒'}</text>
+          <rect x="${x - 46}" y="${y + 18}" width="92" height="19" rx="9" fill="rgba(4, 9, 14, 0.88)" stroke="rgba(255,255,255,0.12)" stroke-width="1" />
+          <text x="${x}" y="${y + 31}" text-anchor="middle" fill="rgba(176, 194, 200, 0.66)" font-size="10.5" font-weight="600">${labelText}</text>
+        </g>
+      `;
+    }).join('');
+
+    const insUnlocked = this.sm.isWaterUnlocked(inspected.id);
+    const insIsCur = inspected.id === curId;
+    const reqBoat = BOATS[inspected.requiredBoatLevel]?.name || '高阶船只';
+
+    let detailActionHtml = '';
+    if (insIsCur) {
+      detailActionHtml = `<button class="btn-gold" id="btn-map-sail-now">⛵ 当前锚地 · 立即出航</button>`;
+    } else if (insUnlocked) {
+      detailActionHtml = `<button class="btn-gold" data-pick-water="${inspected.id}">⚓ 切换前往【${inspected.name}】</button>`;
+    } else {
+      detailActionHtml = `<button class="btn-soft" id="btn-go-amu">🔨 去阿木船坊造【${reqBoat}】驱散迷雾</button>`;
+    }
+
+    const unlockedCount = WATERS.filter((w) => this.sm.isWaterUnlocked(w.id)).length;
+
+    this.elTownBody.innerHTML = `
+      <div class="map-top-bar">
+        <div class="shop-section-title" style="margin:0;">🗺️ 山海垂钓舆图（已辟 ${unlockedCount}/${WATERS.length} 域）</div>
+        <div class="map-legend">
+          <span><i class="leg-dot open"></i>已解锁</span>
+          <span><i class="leg-dot fog"></i>未解锁阴影</span>
+        </div>
+      </div>
+
+      <div class="sea-chart-frame">
+        <svg viewBox="0 0 360 432" class="sea-chart-svg" role="img" aria-label="山海垂钓舆图">
+          <defs>
+            <linearGradient id="chart-sea-grad" x1="0" y1="1" x2="0" y2="0">
+              <stop offset="0%" stop-color="#19343b" />
+              <stop offset="45%" stop-color="#122430" />
+              <stop offset="82%" stop-color="#0d1526" />
+              <stop offset="100%" stop-color="#080a17" />
+            </linearGradient>
+            <filter id="ink-shadow-blur" x="-40%" y="-40%" width="180%" height="180%">
+              <feGaussianBlur stdDeviation="8" />
+            </filter>
+            <pattern id="wave-tex" width="44" height="22" patternUnits="userSpaceOnUse">
+              <path d="M0 11 Q11 5 22 11 T44 11" fill="none" stroke="rgba(210, 232, 226, 0.055)" stroke-width="1" />
+            </pattern>
+          </defs>
+
+          <rect x="0" y="0" width="360" height="432" rx="14" fill="url(#chart-sea-grad)" />
+          <rect x="0" y="0" width="360" height="432" rx="14" fill="url(#wave-tex)" />
+
+          <path d="M0 432 L0 330 Q48 345 64 388 Q96 410 148 432 Z" fill="rgba(78, 108, 96, 0.28)" />
+          <path d="M360 432 L360 280 Q320 302 314 354 Q306 396 272 432 Z" fill="rgba(50, 74, 76, 0.24)" />
+
+          <g transform="translate(318, 392)" opacity="0.55">
+            <circle r="20" fill="rgba(10,20,26,0.5)" stroke="#e7be63" stroke-width="1" />
+            <path d="M0 -15 L3.5 -3.5 L15 0 L3.5 3.5 L0 15 L-3.5 3.5 L-15 0 L-3.5 -3.5 Z" fill="#e7be63" opacity="0.7" />
+            <text x="0" y="-23" text-anchor="middle" fill="#e7be63" font-size="9">北溟</text>
+          </g>
+
+          <g transform="translate(26, 28)" opacity="0.72">
+            <rect x="-12" y="-12" width="24" height="54" rx="4" fill="rgba(182, 58, 46, 0.78)" stroke="#f0cf85" stroke-width="1" />
+            <text x="0" y="3" text-anchor="middle" fill="#fff6e0" font-size="11" font-family="Songti SC, serif">山</text>
+            <text x="0" y="17" text-anchor="middle" fill="#fff6e0" font-size="11" font-family="Songti SC, serif">海</text>
+            <text x="0" y="31" text-anchor="middle" fill="#fff6e0" font-size="11" font-family="Songti SC, serif">图</text>
+          </g>
+
+          ${routeSegmentsSvg}
+          ${nodesSvg}
+        </svg>
+      </div>
+
+      <div class="map-detail-card ${insUnlocked ? 'open' : 'shadowed'}">
+        <div class="map-detail-head">
+          <div>
+            <div class="shop-item-name">
+              ${insUnlocked ? '⚓' : '☁️'} ${inspected.name}
+              <span class="sub-tag">${inspected.subtitle}</span>
+            </div>
+            <div class="map-detail-meta">
+              <span>水深 0~${inspected.maxDepth}m</span>
+              <span>·</span>
+              <span>镇守：${insUnlocked ? inspected.bossName : '阴影笼罩（传闻：' + inspected.bossName + '）'}</span>
+            </div>
+          </div>
+          <span class="map-status ${insIsCur ? 'current' : insUnlocked ? 'current' : 'locked'}">
+            ${insIsCur ? '当前锚地' : insUnlocked ? '已开辟' : '未解锁'}
+          </span>
+        </div>
+        <div class="shop-item-desc" style="margin-top:6px;">${inspected.description}</div>
+        <div class="shop-item-desc" style="color:#8ed6c8;">水文特性：${inspected.mechanicHint}</div>
+        <div class="map-detail-action">${detailActionHtml}</div>
+      </div>
+    `;
+
+    this.elTownBody.querySelectorAll('[data-inspect-water]').forEach((node) => {
+      node.addEventListener('click', () => {
+        this.selectedMapWaterId = node.dataset.inspectWater;
+        this.renderTown();
+      });
+    });
+
+    this.elTownBody.querySelectorAll('[data-pick-water]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const id = btn.dataset.pickWater;
+        const res = this.sm.selectWater(id);
+        if (res.ok) {
+          this.callbacks.onSelectWater?.(id);
+          this.callbacks.onToast?.(`已起锚前往【${getWaterById(id).name}】！`);
+          this.closeTown();
+          this.callbacks.onSailOut?.();
+        }
+      });
+    });
+
+    const sailNowBtn = document.getElementById('btn-map-sail-now');
+    if (sailNowBtn) {
+      sailNowBtn.addEventListener('click', () => {
+        this.closeTown();
+        this.callbacks.onSailOut?.();
+      });
+    }
+
+    const goAmuBtn = document.getElementById('btn-go-amu');
+    if (goAmuBtn) {
+      goAmuBtn.addEventListener('click', () => {
+        this.activeTab = 'shops';
+        this.selectedNpcId = 'amu';
+        this.renderTown();
+      });
+    }
+  }
+
+  // ========== M1 调试调参 HUD ==========
+  renderDebugPanel() {
+    const body = document.getElementById('debug-body');
+    const fields = [
+      { key: 'sinkSpeedMps', label: '鱼钩下沉速度 (m/s)', min: 2, max: 10, step: 0.5 },
+      { key: 'biteWindowSec', label: '咬钩提竿窗口 (秒)', min: 1.2, max: 5, step: 0.2 },
+      { key: 'tensionCalmRise', label: '平静收线张力增幅', min: 10, max: 50, step: 2 },
+      { key: 'tensionSurgeRise', label: '红光冲刺张力增幅', min: 35, max: 120, step: 5 },
+      { key: 'tensionCoolFall', label: '松手泄力降温速度', min: 20, max: 90, step: 4 },
+      { key: 'reelProgressRate', label: '基础收线拉近速度', min: 14, max: 50, step: 2 },
+    ];
+
+    body.innerHTML = `
+      ${fields
+        .map(
+          (f) => `
+          <label class="dbg-row">
+            <span>${f.label}: <strong id="val-${f.key}">${tuning[f.key]}</strong></span>
+            <input type="range" data-tune="${f.key}" min="${f.min}" max="${f.max}" step="${f.step}" value="${tuning[f.key]}" />
+          </label>
+        `
+        )
+        .join('')}
+      <div class="dbg-actions">
+        <button class="btn-mini gold" id="dbg-add-gold">+5000 文测试金</button>
+        <button class="btn-mini" id="dbg-reset-tune">恢复默认手感</button>
+        <button class="btn-mini danger" id="dbg-reset-save">清空当前槽位</button>
+      </div>
+    `;
+
+    body.querySelectorAll('[data-tune]').forEach((inp) => {
+      inp.addEventListener('input', () => {
+        const key = inp.dataset.tune;
+        tuning[key] = Number(inp.value);
+        const lbl = document.getElementById(`val-${key}`);
+        if (lbl) lbl.textContent = String(tuning[key]);
+      });
+    });
+
+    document.getElementById('dbg-add-gold').addEventListener('click', () => {
+      this.sm.state.gold += 5000;
+      this.sm.emit();
+      this.callbacks.onToast?.('测试辅助：已增加 5000 文铜钱');
+      this.renderTown();
+    });
+
+    document.getElementById('dbg-reset-tune').addEventListener('click', () => {
+      resetTuning();
+      this.renderDebugPanel();
+      this.callbacks.onToast?.('已恢复默认手感参数');
+    });
+
+    document.getElementById('dbg-reset-save').addEventListener('click', () => {
+      this.sm.resetSave();
+      this.callbacks.onSelectWater?.('qingxi');
+      this.callbacks.onToast?.('当前存档槽已重置为新手开局');
+      this.renderTown();
+    });
+    void DEFAULT_TUNING;
+  }
+}
