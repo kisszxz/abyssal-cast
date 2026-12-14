@@ -171,6 +171,6 @@
 
 ## 六、接入进度清单（打勾追踪）
 - [x] `npcs`: 老鲁、林娘、阿木（3/3 ✅）
-- [x] `boats`: 古渡竹筏 `wood_raft`（1/7）
+- [x] `boats`: 全部 7 阶国风船只（7/7 ✅）
 - [x] `waters`: 青溪古渡 `qingxi`（1/7）
 - [x] `fish`: 金鳞龙鲤 `golden_dragon_carp`、丹霞锦鲤 `crimson_koi`（2/49）

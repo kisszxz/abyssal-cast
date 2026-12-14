@@ -64,6 +64,7 @@ export class CanvasRenderer {
     this.drawDangerVignette(ctx, t);
     this.drawDepthLabels(ctx, water);
     this.drawPanoramaBar(ctx, water);
+    this.drawJoystickOverlay(ctx);
     this.drawPhaseHint(ctx, t);
     this.drawFightOverlay(ctx, t);
     this.drawResultBanner(ctx, t);
@@ -674,15 +675,15 @@ export class CanvasRenderer {
           ? 30
           : 6;
 
-    const rodTipLocalX = 148 - bend * 0.4;
-    const rodTipLocalY = -104 + bend * 1.15;
+    const rodTipLocalX = Math.max(148, rodBaseX + 104) - bend * 0.4;
+    const rodTipLocalY = Math.min(-104, rodBaseY - 76) + bend * 1.15;
 
     ctx.strokeStyle = displayRod.level >= 5 ? '#f2c766' : displayRod.level >= 2 ? '#d9a452' : '#4a3520';
     ctx.lineWidth = 3.8;
     ctx.lineCap = 'round';
     ctx.beginPath();
     ctx.moveTo(rodBaseX, rodBaseY);
-    ctx.quadraticCurveTo((rodBaseX + rodTipLocalX) * 0.56, -88, rodTipLocalX, rodTipLocalY);
+    ctx.quadraticCurveTo((rodBaseX + rodTipLocalX) * 0.56, rodTipLocalY - 8, rodTipLocalX, rodTipLocalY);
     ctx.stroke();
 
     this.rodTipWorldX = boatX + dir * rodTipLocalX;
@@ -1162,6 +1163,61 @@ export class CanvasRenderer {
     ctx.restore();
   }
 
+  drawJoystickOverlay(ctx) {
+    const j = this.sim.joystickVisual;
+    if (!j || (this.sim.phase !== 'IDLE' && this.sim.phase !== 'RESULT')) return;
+    const trackHalf = 86;
+    const ox = Math.max(trackHalf + 24, Math.min(STAGE_W - trackHalf - 24, j.originX));
+    const oy = Math.max(WATER_SURFACE_Y + 60, Math.min(WATER_BOTTOM_Y - 30, j.originY));
+    const kx = ox + Math.max(-trackHalf, Math.min(trackHalf, j.knobDx));
+
+    ctx.save();
+    // Subtle Guofeng ink-gold horizontal rail
+    ctx.fillStyle = 'rgba(10, 20, 28, 0.54)';
+    ctx.strokeStyle = 'rgba(231, 190, 99, 0.55)';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.roundRect(ox - trackHalf - 16, oy - 20, (trackHalf + 16) * 2, 40, 20);
+    ctx.fill();
+    ctx.stroke();
+
+    // Center tick + directional chevrons
+    ctx.fillStyle = 'rgba(245, 224, 168, 0.55)';
+    ctx.font = '700 18px "PingFang SC", sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('‹', ox - trackHalf + 4, oy);
+    ctx.fillText('›', ox + trackHalf - 4, oy);
+
+    ctx.strokeStyle = 'rgba(231, 190, 99, 0.35)';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(ox, oy - 8);
+    ctx.lineTo(ox, oy + 8);
+    ctx.stroke();
+
+    // Active drag trail
+    if (Math.abs(kx - ox) > 4) {
+      ctx.strokeStyle = 'rgba(245, 210, 118, 0.72)';
+      ctx.lineWidth = 5;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(ox, oy);
+      ctx.lineTo(kx, oy);
+      ctx.stroke();
+    }
+
+    // Floating thumb knob
+    ctx.fillStyle = '#f2cc72';
+    ctx.strokeStyle = '#fff9e6';
+    ctx.lineWidth = 2.5;
+    ctx.beginPath();
+    ctx.arc(kx, oy, 16, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    ctx.restore();
+  }
+
   drawPhaseHint(ctx, t) {
     // Minimal poetic breathing hints — vanish cleanly once the player has sailed & cast once!
     const a = 0.52 + 0.28 * Math.sin(t * 3);
@@ -1170,10 +1226,10 @@ export class CanvasRenderer {
     ctx.font = '600 16px "PingFang SC", sans-serif';
     if (this.sim.phase === 'IDLE' && !this.sim.hasMovedBoatEver) {
       ctx.fillStyle = `rgba(255, 244, 214, ${a})`;
-      ctx.fillText('‹ 滑水面移舟寻鱼窝 · 点底部抛竿 ›', STAGE_W / 2, WATER_SURFACE_Y + 40);
+      ctx.fillText('‹ 按住屏幕左右滑动移舟 · 点底部抛竿 ›', STAGE_W / 2, WATER_SURFACE_Y + 40);
     } else if (this.sim.phase === 'SINKING' && this.sim.castsThisSession <= 1) {
       ctx.fillStyle = `rgba(216, 245, 236, ${a * 0.8})`;
-      ctx.fillText('‹ 滑屏微操鱼钩 · 躲小鱼 / 捞宝匣 ›', STAGE_W / 2, WATER_SURFACE_Y + 34);
+      ctx.fillText('‹ 按住左右滑微操鱼钩 · 躲小鱼 / 捞宝匣 ›', STAGE_W / 2, WATER_SURFACE_Y + 34);
     }
     ctx.restore();
   }

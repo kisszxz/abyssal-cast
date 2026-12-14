@@ -47,9 +47,9 @@ export class FishingSimulation {
     this.boatX = WORLD_W * 0.5;
     this.boatVx = 0;
     this.boatDir = 1; // 1 = facing right, -1 = facing left
-    this.boatTargetX = null; // pointer target in world X during IDLE
+    this.boatThrottle = 0;   // -1..1 continuous analog mobile virtual joystick throttle
+    this.joystickVisual = null; // { originX, originY, knobDx } in logical canvas space (720x1280)
     this.steerKeyDir = 0;    // -1 | 0 | 1 from keyboard A/D or arrows
-    this.hookSteerTargetX = null; // pointer world X while SINKING
     this.hasMovedBoatEver = false;
     this.cameraX = Math.max(0, Math.min(WORLD_W - STAGE_W, this.boatX - STAGE_W * 0.5));
 
@@ -298,28 +298,32 @@ export class FishingSimulation {
     };
   }
 
-  // ---- Boat & Hook Steering Inputs (Zero-conflict 3C!) ----
+  // ---- Boat & Hook Steering Inputs (Smooth Mobile Floating Joystick + 1:1 Hook Drag!) ----
   setSteerKey(dir) {
     this.steerKeyDir = dir; // -1, 0, 1
     if (dir !== 0 && (this.phase === 'IDLE' || this.phase === 'RESULT')) {
-      this.boatTargetX = null;
       this.hasMovedBoatEver = true;
     }
   }
 
-  setPointerWorldX(worldX) {
-    if (this.phase === 'IDLE' || this.phase === 'RESULT') {
-      // Sailing toward tapped/dragged spot (account for rod offset so drop point lands right where user pointed!)
-      const desiredDir = worldX >= this.boatX ? 1 : -1;
-      this.boatTargetX = Math.max(150, Math.min(WORLD_W - 150, worldX - desiredDir * 95));
+  setBoatJoystick(throttle, visual = null) {
+    this.boatThrottle = Math.max(-1, Math.min(1, throttle));
+    this.joystickVisual = visual;
+    if (Math.abs(this.boatThrottle) > 0.05) {
       this.hasMovedBoatEver = true;
-    } else if (this.phase === 'SINKING') {
-      this.hookSteerTargetX = worldX;
     }
+  }
+
+  nudgeHookX(deltaPx) {
+    if (this.phase !== 'SINKING') return;
+    const minX = Math.max(60, this.hookCastX - tuning.hookSteerMaxOffsetPx);
+    const maxX = Math.min(WORLD_W - 60, this.hookCastX + tuning.hookSteerMaxOffsetPx);
+    this.hookX = Math.max(minX, Math.min(maxX, this.hookX + deltaPx));
   }
 
   clearPointerSteer() {
-    this.hookSteerTargetX = null;
+    this.boatThrottle = 0;
+    this.joystickVisual = null;
   }
 
   // ---- Primary Action (Cast / Jig / Hook / Reel) ----
@@ -334,7 +338,6 @@ export class FishingSimulation {
       this.castLine();
     } else if (this.phase === 'SINKING') {
       this.phase = 'HOVERING';
-      this.hookSteerTargetX = null;
       if (this.weedTangled) {
         this.weedTangled = false;
         this.onToast?.('轻抖脱草！鱼钩已挣脱缠草层');
@@ -365,7 +368,8 @@ export class FishingSimulation {
     if (this.phase === 'SINKING' || this.phase === 'HOVERING' || this.phase === 'BITE') {
       this.phase = 'IDLE';
       this.hookDepth = 0;
-      this.hookSteerTargetX = null;
+      this.boatThrottle = 0;
+      this.joystickVisual = null;
       this.weedTangled = false;
       this.activeSwimmer = null;
       this.holdingInput = false;
@@ -380,12 +384,12 @@ export class FishingSimulation {
 
     this.phase = 'SINKING';
     this.castsThisSession += 1;
-    this.boatTargetX = null;
+    this.boatThrottle = 0;
+    this.joystickVisual = null;
     this.boatVx = 0;
     this.hookDepth = 0.5;
     this.hookCastX = this.getCastDropX();
     this.hookX = this.hookCastX;
-    this.hookSteerTargetX = null;
     this.weedTangled = false;
     this.activeSwimmer = null;
     this.lastResult = null;
@@ -517,18 +521,12 @@ export class FishingSimulation {
         this.hookX += drift;
       }
 
-      // Active 1-thumb hook steering during SINKING (dodge shallow fish & grab treasures!)
+      // Keyboard hook steering during SINKING (touch/mouse drag uses direct 1:1 nudgeHookX!)
       const steerSpeed = tuning.hookSteerSpeedPx;
       const minX = Math.max(60, this.hookCastX - tuning.hookSteerMaxOffsetPx);
       const maxX = Math.min(WORLD_W - 60, this.hookCastX + tuning.hookSteerMaxOffsetPx);
       if (this.steerKeyDir !== 0) {
         this.hookX += this.steerKeyDir * steerSpeed * dt;
-      } else if (this.hookSteerTargetX !== null) {
-        const clampedTarget = Math.max(minX, Math.min(maxX, this.hookSteerTargetX));
-        const dx = clampedTarget - this.hookX;
-        if (Math.abs(dx) > 3) {
-          this.hookX += Math.sign(dx) * Math.min(Math.abs(dx), steerSpeed * 1.15 * dt);
-        }
       }
       this.hookX = Math.max(minX, Math.min(maxX, this.hookX));
 
@@ -540,7 +538,6 @@ export class FishingSimulation {
       if (this.hookDepth >= maxReachable) {
         this.hookDepth = maxReachable;
         this.phase = 'HOVERING';
-        this.hookSteerTargetX = null;
       }
       this.checkAttractAndBite(dt);
     } else if (this.phase === 'HOVERING') {
@@ -594,28 +591,26 @@ export class FishingSimulation {
       return;
     }
 
-    const maxSpd = tuning.boatBaseSpeedPx + this.sm.state.boatLevel * 20;
+    const maxSpd = tuning.boatBaseSpeedPx + this.sm.state.boatLevel * 22;
     let desiredVx = 0;
 
     if (this.steerKeyDir !== 0) {
       desiredVx = this.steerKeyDir * maxSpd;
       this.boatDir = this.steerKeyDir;
-    } else if (this.boatTargetX !== null) {
-      const dx = this.boatTargetX - this.boatX;
-      if (Math.abs(dx) < 8) {
-        this.boatTargetX = null;
-        desiredVx = 0;
-      } else {
-        this.boatDir = dx >= 0 ? 1 : -1;
-        desiredVx = Math.sign(dx) * Math.min(maxSpd, Math.abs(dx) * 3.8);
+    } else if (Math.abs(this.boatThrottle) > 0.02) {
+      // Smooth continuous analog joystick velocity!
+      desiredVx = this.boatThrottle * maxSpd * 1.15;
+      if (Math.abs(this.boatThrottle) > 0.12) {
+        this.boatDir = this.boatThrottle > 0 ? 1 : -1;
       }
     }
 
-    // Smooth water inertia
-    this.boatVx += (desiredVx - this.boatVx) * Math.min(1, dt * 7.5);
+    // Silky water glide inertia: responsive acceleration when pushing, gentle coast when released
+    const response = desiredVx !== 0 ? 9.5 : 5.2;
+    this.boatVx += (desiredVx - this.boatVx) * Math.min(1, dt * response);
+    if (Math.abs(this.boatVx) < 2 && desiredVx === 0) this.boatVx = 0;
     this.boatX = Math.max(140, Math.min(WORLD_W - 140, this.boatX + this.boatVx * dt));
 
-    // Wake ripples behind moving boat
     if (Math.abs(this.boatVx) > 35 && Math.random() < dt * 7) {
       this.spawnRipple(this.boatX - this.boatDir * 72, WATER_SURFACE_Y + 6, 'rgba(230,245,240,0.65)', 36);
     }
@@ -777,7 +772,6 @@ export class FishingSimulation {
                   ? 2.1
                   : tuning.biteWindowSec;
           this.biteElapsed = 0;
-          this.hookSteerTargetX = null;
           const hookY = depthToY(this.hookDepth, water.maxDepth);
           this.spawnRipple(this.hookX, hookY, rar === 'secret' ? '#d7a8ff' : '#f2c15a', 76);
           this.spawnSplash(this.hookX, WATER_SURFACE_Y, 10);

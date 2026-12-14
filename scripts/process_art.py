@@ -29,6 +29,18 @@ FISH_OVERRIDES = {
     "crimson_koi": {"flip_x": True, "dist_thresh": 44, "shadow_clean": True},
 }
 
+BOAT_OVERRIDES = {
+    "canopy_skiff": {"clear_inner_white": 244},
+    "wave_breaker": {"clear_inner_white": 244},
+    "mist_vessel": {"clear_inner_white": 244},
+    "ice_breaker": {
+        "erase_rects": [(0.0, 0.0, 0.31, 0.27)],  # 清除左上角漂浮的雪树枝
+        "clear_inner_white": 246,
+    },
+    "flame_ark": {"clear_inner_white": 244},
+    "astral_starship": {"clear_inner_white": 244},
+}
+
 
 def sample_corner_bg(px, w, h):
     """采样四角像素中位数作为背景参考色（兼容纯白 #ffffff 与暖宣纸米白底）。"""
@@ -52,12 +64,21 @@ def remove_bg_floodfill(
     dist_thresh: int = 28,
     feather: int = 22,
     shadow_clean: bool = False,
+    clear_inner_white: int = 0,
+    erase_rects=None,
 ) -> Image.Image:
-    """从四边向内泛洪去除纯白/浅米纸背景，保护主体内部白色高光不被误抠。"""
+    """从四边向内泛洪去除纯白/浅米纸背景，并可选清理桅杆缆绳间的封闭纯白孔洞。"""
     rgba = img.convert("RGBA")
     w, h = rgba.size
     px = rgba.load()
     bg_r, bg_g, bg_b = sample_corner_bg(px, w, h)
+
+    # 先清理指定的干扰角落区域（例如 ice_breaker 左上角无关雪枝）
+    if erase_rects:
+        for (rx0, ry0, rx1, ry1) in erase_rects:
+            for y in range(int(h * ry0), int(h * ry1)):
+                for x in range(int(w * rx0), int(w * rx1)):
+                    px[x, y] = (bg_r, bg_g, bg_b, 255)
 
     # 清理右下角浅灰水印文字
     wm_x0, wm_y0 = int(w * 0.78), int(h * 0.91)
@@ -78,7 +99,6 @@ def remove_bg_floodfill(
         sat = max(r, g, b) - min(r, g, b)
         if max_d <= dist_thresh and sat < 28:
             return True
-        # 若原图带柔和浅灰地面阴影，允许低饱和浅灰连通区域一并清掉
         if shadow_clean and min(r, g, b) > 176 and sat < 18 and max_d < 78:
             return True
         return False
@@ -111,6 +131,34 @@ def remove_bg_floodfill(
                     if is_bg_like(r, g, b):
                         visited[idx] = 1
                         q.append((nx, ny))
+
+    # 清理桅杆缆绳、船栏杆之间封闭的纯白背景大洞（仅清除面积 >= 90px 的连通纯白块，完美保护灯笼亮芯高光！）
+    if clear_inner_white > 0:
+        inner_vis = bytearray(w * h)
+        for y in range(h):
+            for x in range(w):
+                idx = y * w + x
+                if inner_vis[idx]:
+                    continue
+                r, g, b, a = px[x, y]
+                if a > 0 and min(r, g, b) >= clear_inner_white and (max(r, g, b) - min(r, g, b)) <= 14:
+                    comp = []
+                    cq = deque([(x, y)])
+                    inner_vis[idx] = 1
+                    while cq:
+                        cx, cy = cq.popleft()
+                        comp.append((cx, cy))
+                        for nx, ny in ((cx - 1, cy), (cx + 1, cy), (cx, cy - 1), (cx, cy + 1)):
+                            if 0 <= nx < w and 0 <= ny < h:
+                                nidx = ny * w + nx
+                                if not inner_vis[nidx]:
+                                    nr, ng, nb, na = px[nx, ny]
+                                    if na > 0 and min(nr, ng, nb) >= clear_inner_white and (max(nr, ng, nb) - min(nr, ng, nb)) <= 14:
+                                        inner_vis[nidx] = 1
+                                        cq.append((nx, ny))
+                    if len(comp) >= 90:
+                        for (cx, cy) in comp:
+                            px[cx, cy] = (255, 255, 255, 0)
 
     # Soft 1-px edge feathering
     for y in range(1, h - 1):
@@ -176,12 +224,14 @@ def process_cutouts(kind: str, max_w: int):
         if src.suffix.lower() not in (".png", ".jpg", ".jpeg", ".webp"):
             continue
         stem = src.stem
-        ov = FISH_OVERRIDES.get(stem, {}) if kind == "fish" else {}
+        ov = FISH_OVERRIDES.get(stem, {}) if kind == "fish" else BOAT_OVERRIDES.get(stem, {}) if kind == "boats" else {}
         im = Image.open(src)
         cut = remove_bg_floodfill(
             im,
             dist_thresh=ov.get("dist_thresh", 28),
             shadow_clean=ov.get("shadow_clean", False),
+            clear_inner_white=ov.get("clear_inner_white", 0),
+            erase_rects=ov.get("erase_rects"),
         )
         if ov.get("flip_x"):
             cut = cut.transpose(Image.Transpose.FLIP_LEFT_RIGHT)

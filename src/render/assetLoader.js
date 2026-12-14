@@ -16,6 +16,66 @@ export const ASSET_MANIFEST = {
         glowColor: 'rgba(255, 196, 108, 0.72)',
       },
     },
+    canopy_skiff: {
+      src: './assets/boats/canopy_skiff.webp',
+      drawW: 312,
+      waterlineV: 0.83,
+      rodMount: { u: 0.745, v: 0.56 },
+      lantern: {
+        center: { u: 0.81, v: 0.47 },
+        glowColor: 'rgba(255, 162, 88, 0.74)',
+      },
+    },
+    wave_breaker: {
+      src: './assets/boats/wave_breaker.webp',
+      drawW: 344,
+      waterlineV: 0.84,
+      rodMount: { u: 0.742, v: 0.52 },
+      lantern: {
+        center: { u: 0.822, v: 0.44 },
+        glowColor: 'rgba(255, 212, 118, 0.78)',
+      },
+    },
+    mist_vessel: {
+      src: './assets/boats/mist_vessel.webp',
+      drawW: 326,
+      waterlineV: 0.84,
+      rodMount: { u: 0.772, v: 0.49 },
+      lantern: {
+        center: { u: 0.922, v: 0.22 },
+        glowColor: 'rgba(116, 245, 214, 0.84)',
+      },
+    },
+    ice_breaker: {
+      src: './assets/boats/ice_breaker.webp',
+      drawW: 356,
+      waterlineV: 0.83,
+      rodMount: { u: 0.652, v: 0.43 },
+      lantern: {
+        center: { u: 0.688, v: 0.58 },
+        glowColor: 'rgba(255, 212, 130, 0.76)',
+      },
+    },
+    flame_ark: {
+      src: './assets/boats/flame_ark.webp',
+      drawW: 342,
+      waterlineV: 0.84,
+      rodMount: { u: 0.722, v: 0.47 },
+      lantern: {
+        center: { u: 0.778, v: 0.23 },
+        glowColor: 'rgba(255, 136, 70, 0.84)',
+      },
+    },
+    astral_starship: {
+      src: './assets/boats/astral_starship.webp',
+      drawW: 368,
+      waterlineV: 0.84,
+      rodMount: { u: 0.732, v: 0.48 },
+      lantern: {
+        center: { u: 0.952, v: 0.65 },
+        glowColor: 'rgba(252, 224, 136, 0.88)',
+      },
+    },
   },
   waters: {
     qingxi: {
@@ -25,7 +85,7 @@ export const ASSET_MANIFEST = {
   fish: {
     golden_dragon_carp: {
       src: './assets/fish/golden_dragon_carp.webp',
-      scaleMul: 2.35, // 相对 sp.sizePx 的水下绘制宽度倍率
+      scaleMul: 2.35,
     },
     crimson_koi: {
       src: './assets/fish/crimson_koi.webp',

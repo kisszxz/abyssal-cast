@@ -183,11 +183,14 @@ function updateActionButtons() {
   }
 }
 
-// ---- Zero-Conflict 3C Input: Primary Dock Button + Canvas Sail/Hook-Steer + Keyboard ----
-function clientXToWorldX(clientX) {
+// ---- Zero-Conflict Mobile 3C Input: Floating Horizontal Virtual Joystick + 1:1 Hook Drag + Button Cast ----
+function clientToCanvasPos(clientX, clientY) {
   const rect = canvas.getBoundingClientRect();
-  const norm = Math.max(0, Math.min(1, (clientX - rect.left) / Math.max(1, rect.width)));
-  return sim.cameraX + norm * STAGE_W;
+  return {
+    x: ((clientX - rect.left) / Math.max(1, rect.width)) * STAGE_W,
+    y: ((clientY - rect.top) / Math.max(1, rect.height)) * STAGE_H,
+    scaleX: STAGE_W / Math.max(1, rect.width),
+  };
 }
 
 function onPrimaryDown(e) {
@@ -203,12 +206,16 @@ function onPrimaryUp(e) {
 btnPrimary.addEventListener('pointerdown', onPrimaryDown);
 
 // Canvas gesture router:
-// - IDLE / RESULT: click/drag smoothly sails the boat across the 2.2x wide water (NEVER accidental cast!)
-// - SINKING: drag steers the sinking hook left/right to dodge small fish & grab treasures; short tap (<10px) stops & jigs!
-// - HOVERING / BITE / FIGHT: direct press/hold acts as 1-thumb jig / hook-set / reel!
+// - IDLE / RESULT: Press & hold anywhere + slide left/right = buttery smooth analog virtual joystick sailing!
+//                  Release = smooth water glide stop; casting stays cleanly on bottom button (zero wasted baits!).
+// - SINKING: Drag left/right = direct 1:1 responsive hook steering to dodge small fish & scoop treasures;
+//            short tap (<10px) stops & jigs!
+// - HOVERING / BITE / FIGHT: Direct press/hold acts as 1-thumb jig / hook-set / reel!
 let canvasPointerActive = false;
 let pointerDownPhase = null;
 let pointerStartX = 0;
+let pointerLastX = 0;
+let pointerOriginCanvas = { x: 360, y: 640 };
 let pointerDragged = false;
 
 canvas.addEventListener('pointerdown', (e) => {
@@ -218,12 +225,16 @@ canvas.addEventListener('pointerdown', (e) => {
   canvasPointerActive = true;
   pointerDownPhase = sim.phase;
   pointerStartX = e.clientX;
+  pointerLastX = e.clientX;
   pointerDragged = false;
 
+  const pos = clientToCanvasPos(e.clientX, e.clientY);
+  pointerOriginCanvas = { x: pos.x, y: pos.y };
+
   if (sim.phase === 'IDLE' || sim.phase === 'RESULT') {
-    sim.setPointerWorldX(clientXToWorldX(e.clientX));
+    sim.setBoatJoystick(0, { originX: pos.x, originY: pos.y, knobDx: 0 });
   } else if (sim.phase === 'SINKING') {
-    sim.setPointerWorldX(clientXToWorldX(e.clientX));
+    // Ready for 1:1 relative horizontal drag
   } else {
     sim.pressAction();
   }
@@ -231,17 +242,37 @@ canvas.addEventListener('pointerdown', (e) => {
 
 window.addEventListener('pointermove', (e) => {
   if (!canvasPointerActive) return;
-  if (Math.abs(e.clientX - pointerStartX) > 10) {
+  const totalDx = e.clientX - pointerStartX;
+  const stepDx = e.clientX - pointerLastX;
+  pointerLastX = e.clientX;
+  if (Math.abs(totalDx) > 8) {
     pointerDragged = true;
   }
-  if (sim.phase === 'IDLE' || sim.phase === 'RESULT' || sim.phase === 'SINKING') {
-    sim.setPointerWorldX(clientXToWorldX(e.clientX));
+
+  const { scaleX } = clientToCanvasPos(e.clientX, e.clientY);
+
+  if (sim.phase === 'IDLE' || sim.phase === 'RESULT') {
+    // Analog floating horizontal joystick: 8px deadzone, 68px CSS drag = full speed!
+    const dead = 7;
+    const maxCss = 68;
+    const absDx = Math.abs(totalDx);
+    let throttle = 0;
+    if (absDx > dead) {
+      throttle = Math.sign(totalDx) * Math.min(1, (absDx - dead) / (maxCss - dead));
+    }
+    sim.setBoatJoystick(throttle, {
+      originX: pointerOriginCanvas.x,
+      originY: pointerOriginCanvas.y,
+      knobDx: Math.max(-86, Math.min(86, totalDx * scaleX)),
+    });
+  } else if (sim.phase === 'SINKING') {
+    // Direct 1:1 responsive hook dodge steering!
+    sim.nudgeHookX(stepDx * scaleX * 1.35);
   }
 });
 
 window.addEventListener('pointerup', (e) => {
   if (canvasPointerActive) {
-    // Pure short tap on canvas while SINKING stops & jigs (while dragging steers hook cleanly)
     if (pointerDownPhase === 'SINKING' && sim.phase === 'SINKING' && !pointerDragged) {
       sim.pressAction();
     }
