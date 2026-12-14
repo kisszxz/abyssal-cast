@@ -12,6 +12,8 @@
 
 from pathlib import Path
 from collections import deque
+import subprocess
+import tempfile
 from PIL import Image
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -26,7 +28,10 @@ NPC_CROP_OVERRIDES = {
 
 # 针对单张鱼图的微调（例如原图朝左则自动水平翻转为朝右，或加大阴影清理容差）
 FISH_OVERRIDES = {
-    "crimson_koi": {"flip_x": True, "dist_thresh": 44, "shadow_clean": True},
+    "crimson_koi": {"use_vision": True},
+    "silver_minnow": {"use_vision": True},
+    "glass_koi": {"use_vision": True},
+    "reed_loach": {"use_vision": True},
 }
 
 BOAT_OVERRIDES = {
@@ -225,14 +230,26 @@ def process_cutouts(kind: str, max_w: int):
             continue
         stem = src.stem
         ov = FISH_OVERRIDES.get(stem, {}) if kind == "fish" else BOAT_OVERRIDES.get(stem, {}) if kind == "boats" else {}
-        im = Image.open(src)
-        cut = remove_bg_floodfill(
-            im,
-            dist_thresh=ov.get("dist_thresh", 28),
-            shadow_clean=ov.get("shadow_clean", False),
-            clear_inner_white=ov.get("clear_inner_white", 0),
-            erase_rects=ov.get("erase_rects"),
-        )
+        if ov.get("use_vision") and (ROOT / "scripts" / "macos_cutout.swift").exists():
+            with tempfile.NamedTemporaryFile(suffix=".png", delete=True) as tf:
+                subprocess.run(
+                    ["swift", str(ROOT / "scripts" / "macos_cutout.swift"), str(src), tf.name],
+                    check=True,
+                )
+                cut = Image.open(tf.name).convert("RGBA")
+            bbox = cut.getbbox()
+            if bbox:
+                cut = cut.crop((max(0, bbox[0] - 6), max(0, bbox[1] - 6), min(cut.width, bbox[2] + 6), min(cut.height, bbox[3] + 6)))
+        else:
+            im = Image.open(src)
+            cut = remove_bg_floodfill(
+                im,
+                dist_thresh=ov.get("dist_thresh", 28),
+                feather=ov.get("feather", 22),
+                shadow_clean=ov.get("shadow_clean", False),
+                clear_inner_white=ov.get("clear_inner_white", 0),
+                erase_rects=ov.get("erase_rects"),
+            )
         if ov.get("flip_x"):
             cut = cut.transpose(Image.Transpose.FLIP_LEFT_RIGHT)
         # Preserve wood_raft lantern hook interior clean-up

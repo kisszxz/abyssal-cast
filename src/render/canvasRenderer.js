@@ -86,20 +86,27 @@ export class CanvasRenderer {
       ctx.save();
       ctx.drawImage(img, sx, 0, drawW, drawH);
 
-      // Gentle mist fade at the bottom shoreline so painted mountains melt seamlessly into our animated water surface
-      const mist = ctx.createLinearGradient(0, WATER_SURFACE_Y - 38, 0, WATER_SURFACE_Y + 6);
-      mist.addColorStop(0, 'rgba(235, 240, 232, 0)');
-      mist.addColorStop(1, 'rgba(220, 232, 224, 0.38)');
+      // Gentle shoreline blend matching each biome's own water surface tone (bright mist for day, deep blend for night/lava/abyss!)
+      ctx.save();
+      const mist = ctx.createLinearGradient(0, WATER_SURFACE_Y - 34, 0, WATER_SURFACE_Y + 8);
+      mist.addColorStop(0, 'rgba(0, 0, 0, 0)');
+      mist.addColorStop(1, pal.waterTop);
+      ctx.globalAlpha = 0.52;
       ctx.fillStyle = mist;
-      ctx.fillRect(0, WATER_SURFACE_Y - 38, STAGE_W, 44);
+      ctx.fillRect(0, WATER_SURFACE_Y - 34, STAGE_W, 42);
       ctx.restore();
 
-      // Keep subtle floating ambient motes over the painting
+      // Keep subtle floating ambient motes (fireflies / snow / embers / stardust) over the scroll!
       for (const m of this.motes) {
         const mx = m.x - camX * 0.7;
         if (mx < -20 || mx > STAGE_W + 20) continue;
-        const a = 0.16 + 0.35 * (0.5 + 0.5 * Math.sin(t * 2 + m.phase));
-        ctx.fillStyle = `rgba(255, 248, 225, ${a})`;
+        const a = 0.2 + 0.42 * (0.5 + 0.5 * Math.sin(t * 2 + m.phase));
+        let col = `rgba(255, 248, 225, ${a * 0.7})`;
+        if (water.id === 'luhua') col = `rgba(232, 255, 166, ${a})`;
+        else if (water.id === 'rongyan') col = `rgba(255, 152, 86, ${a * 0.9})`;
+        else if (water.id === 'bingyuan') col = `rgba(235, 250, 255, ${a * 0.85})`;
+        else if (water.id === 'guixu') col = `rgba(247, 214, 116, ${a * 0.85})`;
+        ctx.fillStyle = col;
         ctx.beginPath();
         ctx.arc(mx + Math.sin(t + m.phase) * 8, m.y + Math.cos(t * 0.8 + m.phase) * 5, m.r, 0, Math.PI * 2);
         ctx.fill();

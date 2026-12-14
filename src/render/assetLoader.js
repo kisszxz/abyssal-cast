@@ -78,18 +78,46 @@ export const ASSET_MANIFEST = {
     },
   },
   waters: {
-    qingxi: {
-      src: './assets/waters/qingxi.webp',
-    },
+    qingxi: { src: './assets/waters/qingxi.webp' },
+    luhua: { src: './assets/waters/luhua.webp' },
+    shanhu: { src: './assets/waters/shanhu.webp' },
+    chenchuan: { src: './assets/waters/chenchuan.webp' },
+    bingyuan: { src: './assets/waters/bingyuan.webp' },
+    rongyan: { src: './assets/waters/rongyan.webp' },
+    guixu: { src: './assets/waters/guixu.webp' },
   },
   fish: {
-    golden_dragon_carp: {
-      src: './assets/fish/golden_dragon_carp.webp',
+    silver_minnow: {
+      src: './assets/fish/silver_minnow.webp',
+      scaleMul: 2.35,
+    },
+    qingxi_carp: {
+      src: './assets/fish/qingxi_carp.webp',
+      scaleMul: 2.35,
+    },
+    mandarin_fish: {
+      src: './assets/fish/mandarin_fish.webp',
       scaleMul: 2.35,
     },
     crimson_koi: {
       src: './assets/fish/crimson_koi.webp',
-      scaleMul: 2.3,
+      scaleMul: 2.35,
+    },
+    ink_catfish: {
+      src: './assets/fish/ink_catfish.webp',
+      scaleMul: 2.4,
+    },
+    golden_dragon_carp: {
+      src: './assets/fish/golden_dragon_carp.webp',
+      scaleMul: 2.4,
+    },
+    glass_koi: {
+      src: './assets/fish/glass_koi.webp',
+      scaleMul: 2.35,
+    },
+    reed_loach: {
+      src: './assets/fish/reed_loach.webp',
+      scaleMul: 2.35,
     },
   },
 };
