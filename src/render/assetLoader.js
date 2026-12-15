@@ -1,6 +1,70 @@
 // 渐进式美术资源加载器（Progressive Asset Loader）
 // 仅加载已放入 assets/ 的素材（零 404 报错），未提供图片的对象自动回退至程序化绘制
 
+const READY_FISH_SCALES = {
+  // 1. 青溪古渡 (7/7)
+  silver_minnow: 2.35,
+  qingxi_carp: 2.35,
+  mandarin_fish: 2.35,
+  crimson_koi: 2.35,
+  ink_catfish: 2.4,
+  golden_dragon_carp: 2.4,
+  glass_koi: 2.35,
+  // 2. 芦花幽泽 (7/7)
+  reed_loach: 2.35,
+  yellow_catfish: 2.35,
+  firefly_bream: 2.35,
+  amber_snakehead: 2.4,
+  moon_eel: 2.45,
+  ancient_shadow_catfish: 2.45,
+  firefly_silk_loach: 2.45,
+  // 3. 珊瑚蔚海 (7/7)
+  reef_snapper: 2.35,
+  striped_mackerel: 2.4,
+  azure_grouper: 2.4,
+  jade_manta: 2.45,
+  golden_tuna: 2.45,
+  blue_marlin_king: 2.55,
+  leafy_seadragon: 2.4,
+  // 4. 沉船迷雾湾 (7/7)
+  fog_herring: 2.35,
+  ghost_squid: 2.4,
+  lantern_angler: 2.4,
+  silver_ribbonfish: 2.5,
+  abyssal_barracuda: 2.5,
+  kraken_lord: 2.5,
+  abyssal_chimaera: 2.45,
+  // 5. 极寒冰渊 (7/7)
+  ice_cod: 2.35,
+  arctic_char: 2.4,
+  frost_halibut: 2.4,
+  crystal_sturgeon: 2.5,
+  narwhal_spear: 2.55,
+  frost_white_whale: 2.6,
+  aurora_manta: 2.5,
+  // 6. 熔岩海沟 (7/7)
+  ember_perch: 2.35,
+  obsidian_ray: 2.45,
+  magma_moray: 2.5,
+  crimson_coelacanth: 2.45,
+  volcanic_oarfish: 2.45,
+  crimson_mosasaur: 2.6,
+  crimson_arowana: 2.45,
+  // 7. 太古归墟 (7/7)
+  starlight_dace: 2.35,
+  void_nautilus: 2.35,
+  celestial_sturgeon: 2.5,
+  abyssal_leviathan_eel: 2.5,
+  xuanwu_beast: 2.55,
+  kunpeng_beast: 2.65,
+  astral_kun_spirit: 2.6,
+};
+
+const fishManifest = {};
+for (const [id, scaleMul] of Object.entries(READY_FISH_SCALES)) {
+  fishManifest[id] = { src: `./assets/fish/${id}.webp`, scaleMul };
+}
+
 export const ASSET_MANIFEST = {
   boats: {
     wood_raft: {
@@ -86,40 +150,7 @@ export const ASSET_MANIFEST = {
     rongyan: { src: './assets/waters/rongyan.webp' },
     guixu: { src: './assets/waters/guixu.webp' },
   },
-  fish: {
-    silver_minnow: {
-      src: './assets/fish/silver_minnow.webp',
-      scaleMul: 2.35,
-    },
-    qingxi_carp: {
-      src: './assets/fish/qingxi_carp.webp',
-      scaleMul: 2.35,
-    },
-    mandarin_fish: {
-      src: './assets/fish/mandarin_fish.webp',
-      scaleMul: 2.35,
-    },
-    crimson_koi: {
-      src: './assets/fish/crimson_koi.webp',
-      scaleMul: 2.35,
-    },
-    ink_catfish: {
-      src: './assets/fish/ink_catfish.webp',
-      scaleMul: 2.4,
-    },
-    golden_dragon_carp: {
-      src: './assets/fish/golden_dragon_carp.webp',
-      scaleMul: 2.4,
-    },
-    glass_koi: {
-      src: './assets/fish/glass_koi.webp',
-      scaleMul: 2.35,
-    },
-    reed_loach: {
-      src: './assets/fish/reed_loach.webp',
-      scaleMul: 2.35,
-    },
-  },
+  fish: fishManifest,
 };
 
 const imageCache = new Map();
@@ -143,8 +174,9 @@ function loadOne(key, src) {
 }
 
 export function preloadAllAssets() {
-  for (const [category, entries] of Object.entries(ASSET_MANIFEST)) {
-    for (const [id, meta] of Object.entries(entries)) {
+  // Preload boats & waters immediately; fish sprites lazy-load smoothly on demand + background prewarm
+  for (const category of ['boats', 'waters']) {
+    for (const [id, meta] of Object.entries(ASSET_MANIFEST[category])) {
       if (meta?.src) loadOne(`${category}:${id}`, meta.src);
     }
   }
