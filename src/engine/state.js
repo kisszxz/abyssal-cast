@@ -2,6 +2,8 @@ import { RODS, BOATS, BACKPACKS, STORAGE_BOXES, BAITS, getBaitById } from '../co
 import { NPCS, getAffinityTier, getDiscountedPrice, getNpcById } from '../config/npcs.js';
 import { WATERS, getWaterById } from '../config/waters.js';
 import { getFishById } from '../config/fish.js';
+import { getPondTier } from '../config/pond.js';
+import { isSpecialVariant, normalizeVariant, getVariantCodexKey } from '../config/variants.js';
 import {
   getAnglerRankInfo,
   getTodayDateStr,
@@ -15,10 +17,73 @@ const SLOT_PREFIX = 'abyssal_cast_slot_';
 export const SAVE_SLOTS = [1, 2, 3];
 
 let nextCatchUid = 1;
+let instanceSeq = 1;
+
+export function createFishInstanceId() {
+  const ts = Date.now().toString(36);
+  const seq = (instanceSeq++).toString(36);
+  const rand = Math.random().toString(36).slice(2, 6);
+  return `fi_${ts}_${seq}_${rand}`;
+}
+
+export function createDefaultPondState() {
+  return {
+    level: 0,
+    fishes: [],
+    unlockedDecors: {
+      river_grass: true,
+      pond_lotus: false,
+      pond_lamp: false,
+    },
+    activeDecors: {
+      river_grass: true,
+      pond_lotus: true,
+      pond_lamp: true,
+    },
+    totalPlacedEver: 0,
+  };
+}
+
+function normalizeCatchList(rawList, seenInstanceIds) {
+  if (!Array.isArray(rawList)) return [];
+  const out = [];
+  for (const raw of rawList) {
+    if (!raw || typeof raw !== 'object' || !raw.fishId) continue;
+    const sp = getFishById(raw.fishId);
+    const uid = Number(raw.uid) > 0 ? Number(raw.uid) : nextCatchUid++;
+    let instanceId =
+      typeof raw.instanceId === 'string' && raw.instanceId.trim().length > 0
+        ? raw.instanceId.trim()
+        : `fi_leg_${uid}_${raw.fishId}_${Number(raw.caughtAt) || 0}`;
+    // 严格保证跨三仓唯一性：若导入异常出现重复实例 ID，直接去重跳过
+    if (seenInstanceIds.has(instanceId)) continue;
+    seenInstanceIds.add(instanceId);
+
+    const cleanVariant = normalizeVariant(raw.variant);
+    const isProtected =
+      typeof raw.protected === 'boolean' ? raw.protected : isSpecialVariant(cleanVariant);
+
+    out.push({
+      ...raw,
+      uid,
+      instanceId,
+      fishId: raw.fishId,
+      weight: Number((Number(raw.weight) || sp?.minWeight || 0.5).toFixed(2)),
+      price: Math.max(1, Math.round(Number(raw.price) || sp?.basePrice || 10)),
+      stars: Math.max(1, Math.min(3, Number(raw.stars) || 1)),
+      caughtAt: Number(raw.caughtAt) || Date.now(),
+      caughtWaterId: raw.caughtWaterId || sp?.waterId || 'qingxi',
+      variant: cleanVariant,
+      protected: isProtected,
+      nickname: typeof raw.nickname === 'string' ? raw.nickname.trim().slice(0, 10) : '',
+    });
+  }
+  return out;
+}
 
 export function createInitialState() {
   return {
-    version: 3,
+    version: 4,
     gold: 60,
     rodLevel: 0,
     boatLevel: 0,
@@ -38,7 +103,9 @@ export function createInitialState() {
     },
     backpack: [],
     storage: [],
+    pond: createDefaultPondState(),
     codex: {},
+    variantCodex: {}, // 永久山海异珍录：key = `${fishId}__${variant}`，出售/赠送/转仓不删除
     npcAffinity: {
       laolu: 0,
       linniang: 0,
@@ -72,22 +139,77 @@ export function createInitialState() {
 function normalizeLoadedState(parsed) {
   const fallback = createInitialState();
   if (!parsed || typeof parsed !== 'object') return fallback;
+
+  const rawPond = parsed.pond && typeof parsed.pond === 'object' ? parsed.pond : {};
+  const defaultPond = createDefaultPondState();
+
+  const seenInstanceIds = new Set();
+  const backpack = normalizeCatchList(parsed.backpack, seenInstanceIds);
+  const storage = normalizeCatchList(parsed.storage, seenInstanceIds);
+  const pondFishes = normalizeCatchList(rawPond.fishes, seenInstanceIds);
+
+  const distinctSpeciesInPond = new Set(pondFishes.map((f) => f.fishId)).size;
+  const unlockedDecors = {
+    ...defaultPond.unlockedDecors,
+    ...(rawPond.unlockedDecors && typeof rawPond.unlockedDecors === 'object' ? rawPond.unlockedDecors : {}),
+    river_grass: true,
+  };
+  if (pondFishes.length > 0 || (Number(rawPond.totalPlacedEver) || 0) > 0) {
+    unlockedDecors.pond_lotus = true;
+  }
+  if (distinctSpeciesInPond >= 3) {
+    unlockedDecors.pond_lamp = true;
+  }
+
+  const activeDecors = {
+    ...defaultPond.activeDecors,
+    ...(rawPond.activeDecors && typeof rawPond.activeDecors === 'object' ? rawPond.activeDecors : {}),
+  };
+
+  const pond = {
+    level: Math.max(0, Number(rawPond.level) || 0),
+    fishes: pondFishes,
+    unlockedDecors,
+    activeDecors,
+    totalPlacedEver: Math.max(pondFishes.length, Number(rawPond.totalPlacedEver) || 0),
+  };
+
+  const rawVariantCodex =
+    parsed.variantCodex && typeof parsed.variantCodex === 'object' ? parsed.variantCodex : {};
+  const variantCodex = {};
+  for (const [k, rec] of Object.entries(rawVariantCodex)) {
+    if (!rec || typeof rec !== 'object' || !rec.fishId || !isSpecialVariant(rec.variant)) continue;
+    const key = getVariantCodexKey(rec.fishId, rec.variant);
+    variantCodex[key] = {
+      fishId: rec.fishId,
+      variant: rec.variant,
+      firstCaughtAt: Number(rec.firstCaughtAt) || Date.now(),
+      firstWaterId: rec.firstWaterId || getFishById(rec.fishId)?.waterId || 'qingxi',
+      count: Math.max(1, Number(rec.count) || 1),
+      maxWeight: Number((Number(rec.maxWeight) || 0).toFixed(2)),
+      bestStars: Math.max(1, Math.min(3, Number(rec.bestStars) || 1)),
+    };
+  }
+  void rawVariantCodex;
+
   const merged = {
     ...fallback,
     ...parsed,
-    version: 3,
+    version: 5,
     baits: { ...fallback.baits, ...(parsed.baits || {}) },
     npcAffinity: { ...fallback.npcAffinity, ...(parsed.npcAffinity || {}) },
     npcChattedThisTrip: { ...fallback.npcChattedThisTrip, ...(parsed.npcChattedThisTrip || {}) },
     npcChatIndex: { ...fallback.npcChatIndex, ...(parsed.npcChatIndex || {}) },
     codex: parsed.codex && typeof parsed.codex === 'object' ? parsed.codex : {},
+    variantCodex,
     claimedTrials: parsed.claimedTrials && typeof parsed.claimedTrials === 'object' ? parsed.claimedTrials : {},
     dailyQuests: Array.isArray(parsed.dailyQuests) ? parsed.dailyQuests : [],
-    backpack: Array.isArray(parsed.backpack) ? parsed.backpack : [],
-    storage: Array.isArray(parsed.storage) ? parsed.storage : [],
+    backpack,
+    storage,
+    pond,
     lastSavedAt: parsed.lastSavedAt || Date.now(),
   };
-  const allIds = [...merged.backpack, ...merged.storage].map((c) => Number(c.uid) || 0);
+  const allIds = [...merged.backpack, ...merged.storage, ...merged.pond.fishes].map((c) => Number(c.uid) || 0);
   nextCatchUid = Math.max(nextCatchUid, ...allIds) + 1;
   return merged;
 }
@@ -423,9 +545,10 @@ export class GameStateManager {
   }
 
   hasFishOwned(fishId) {
+    // 交付委托自动跳过受保护的异变鱼，也绝不消耗鱼池中的鱼
     return (
-      this.state.backpack.some((c) => c.fishId === fishId) ||
-      this.state.storage.some((c) => c.fishId === fishId)
+      this.state.backpack.some((c) => c.fishId === fishId && !c.protected) ||
+      this.state.storage.some((c) => c.fishId === fishId && !c.protected)
     );
   }
 
@@ -441,13 +564,13 @@ export class GameStateManager {
     if (!this.isDailyQuestReady(q)) return { ok: false, msg: '委托条件尚未达成！' };
 
     if (q.type === 'deliver_fish') {
-      // Prefer consuming from backpack first, then storage box
-      let idx = this.state.backpack.findIndex((c) => c.fishId === q.fishId);
+      // 优先消耗背包未受保护普通鱼，其次存储箱未受保护鱼；绝不误扣受保护异变鱼或池中鱼
+      let idx = this.state.backpack.findIndex((c) => c.fishId === q.fishId && !c.protected);
       if (idx !== -1) {
         this.state.backpack.splice(idx, 1);
       } else {
-        idx = this.state.storage.findIndex((c) => c.fishId === q.fishId);
-        if (idx === -1) return { ok: false, msg: '背包与存储箱中未找到指定鲜鱼。' };
+        idx = this.state.storage.findIndex((c) => c.fishId === q.fishId && !c.protected);
+        if (idx === -1) return { ok: false, msg: '背包与存储箱中未找到可交付的未保护鲜鱼（异变鱼默认受保护）。' };
         this.state.storage.splice(idx, 1);
       }
       q.progress = 1;
@@ -487,8 +610,53 @@ export class GameStateManager {
     return count;
   }
 
+  // ---- 山海异珍录（永久记录，出售/赠送/转仓不删除） ----
+  ensureVariantCodex() {
+    if (!this.state.variantCodex || typeof this.state.variantCodex !== 'object') {
+      this.state.variantCodex = {};
+    }
+    return this.state.variantCodex;
+  }
+
+  hasVariantRecord(fishId, variant) {
+    if (!isSpecialVariant(variant)) return true;
+    return Boolean(this.ensureVariantCodex()[getVariantCodexKey(fishId, variant)]);
+  }
+
+  getVariantRecord(fishId, variant) {
+    if (!isSpecialVariant(variant)) return null;
+    return this.ensureVariantCodex()[getVariantCodexKey(fishId, variant)] || null;
+  }
+
+  isVariantInPond(fishId, variant) {
+    const v = normalizeVariant(variant);
+    return this.ensurePondState().fishes.some((f) => f.fishId === fishId && normalizeVariant(f.variant) === v);
+  }
+
+  toggleFishProtection(idOrUid) {
+    const loc = this.findFishLocation(idOrUid);
+    if (!loc) return { ok: false, msg: '未找到该尾鱼。' };
+    const prev = Boolean(loc.item.protected);
+    loc.item.protected = !prev;
+    const commit = this.commitOrRollback(() => {
+      loc.item.protected = prev;
+    });
+    if (!commit.ok) return commit;
+    return {
+      ok: true,
+      protected: loc.item.protected,
+      msg: loc.item.protected ? '已开启保护（防误售、误赠、委托误扣）' : '已解除保护（可出售、赠予或交付）',
+    };
+  }
+
   // ---- Catching & Outing ----
-  addCatch(fishSpecies, weight, catchDepthM = 0) {
+  addCatch(fishSpecies, weight, catchDepthM = 0, variant = 'normal') {
+    const cleanVariant = normalizeVariant(variant);
+    const isVariant = isSpecialVariant(cleanVariant);
+    const nowTs = Date.now();
+    const caughtWaterId = this.state.currentWaterId || fishSpecies.waterId || 'qingxi';
+
+    // 经济平衡：暂不改变原有售价公式
     const ratio = (weight - fishSpecies.minWeight) / Math.max(0.01, fishSpecies.maxWeight - fishSpecies.minWeight);
     const stars = ratio > 0.82 ? 3 : ratio > 0.42 ? 2 : 1;
     const starMul = stars === 3 ? 1.4 : stars === 2 ? 1.15 : 1.0;
@@ -496,22 +664,50 @@ export class GameStateManager {
 
     const prev = this.state.codex[fishSpecies.id];
     const isNewSpecies = !prev;
+    const previousMaxWeight = prev?.maxWeight || 0;
+    const isRecordBreak = Boolean(prev && weight > prev.maxWeight);
     const isNewRecord = !prev || weight > prev.maxWeight;
     this.state.codex[fishSpecies.id] = {
       count: (prev?.count || 0) + 1,
       maxWeight: Math.max(prev?.maxWeight || 0, weight),
       bestStars: Math.max(prev?.bestStars || 0, stars),
     };
+
+    // 永久山海异珍录（仅成功结算更新一次，转仓/出售绝不删除或重复累计）
+    let isNewVariant = false;
+    let isVariantRecordBreak = false;
+    if (isVariant) {
+      const vc = this.ensureVariantCodex();
+      const vKey = getVariantCodexKey(fishSpecies.id, cleanVariant);
+      const prevV = vc[vKey];
+      isNewVariant = !prevV;
+      isVariantRecordBreak = Boolean(prevV && weight > prevV.maxWeight);
+      vc[vKey] = {
+        fishId: fishSpecies.id,
+        variant: cleanVariant,
+        firstCaughtAt: prevV?.firstCaughtAt || nowTs,
+        firstWaterId: prevV?.firstWaterId || caughtWaterId,
+        count: (prevV?.count || 0) + 1,
+        maxWeight: Number(Math.max(prevV?.maxWeight || 0, weight).toFixed(2)),
+        bestStars: Math.max(prevV?.bestStars || 0, stars),
+      };
+    }
+
     this.state.totalCaught += 1;
     this.state.caughtThisTrip = (this.state.caughtThisTrip || 0) + 1;
 
     const catchItem = {
       uid: nextCatchUid++,
+      instanceId: createFishInstanceId(),
       fishId: fishSpecies.id,
       weight: Number(weight.toFixed(2)),
       price,
       stars,
-      caughtAt: Date.now(),
+      caughtAt: nowTs,
+      caughtWaterId,
+      variant: cleanVariant,
+      protected: isVariant, // 异变鱼默认受保护
+      nickname: '',
     };
 
     const capacity = this.getBackpackGear().capacity;
@@ -542,8 +738,14 @@ export class GameStateManager {
     this.emit();
     return {
       catchItem,
+      variant: cleanVariant,
+      isVariant,
+      isNewVariant,
+      isVariantRecordBreak,
       isNewSpecies,
       isNewRecord,
+      isRecordBreak,
+      previousMaxWeight,
       storedInBackpack,
       autoSoldGold: storedInBackpack ? 0 : Math.round(price * 0.4),
     };
@@ -606,10 +808,13 @@ export class GameStateManager {
 
   giftFishToNpc(npcId, catchUid, source = 'backpack') {
     const list = source === 'storage' ? this.state.storage : this.state.backpack;
-    const index = list.findIndex((c) => c.uid === catchUid);
+    const index = list.findIndex((c) => this.matchFishItem(c, catchUid));
     if (index === -1) return { ok: false, msg: '未找到该尾鲜鱼。' };
 
     const item = list[index];
+    if (item.protected) {
+      return { ok: false, protectedBlocked: true, msg: '该异变鱼受保护，请先在小院背箱解除保护后再赠予。' };
+    }
     const fish = getFishById(item.fishId);
     const npc = getNpcById(npcId);
     list.splice(index, 1);
@@ -642,8 +847,16 @@ export class GameStateManager {
 
   sellCatch(catchUid, source = 'backpack') {
     const list = source === 'storage' ? this.state.storage : this.state.backpack;
-    const index = list.findIndex((c) => c.uid === catchUid);
-    if (index === -1) return { ok: false, earned: 0 };
+    const index = list.findIndex((c) => this.matchFishItem(c, catchUid));
+    if (index === -1) return { ok: false, earned: 0, msg: '未找到该尾鲜鱼。' };
+    if (list[index].protected) {
+      return {
+        ok: false,
+        earned: 0,
+        protectedBlocked: true,
+        msg: '该异变鱼受保护，请先点「解保」后再售出。',
+      };
+    }
     const [item] = list.splice(index, 1);
     const linTier = getAffinityTier(this.state.npcAffinity.linniang || 0).current;
     const bonusMul = 1 + linTier.discount * 0.75;
@@ -654,42 +867,295 @@ export class GameStateManager {
   }
 
   sellAllBackpack() {
-    if (this.state.backpack.length === 0) return { ok: false, count: 0, earned: 0 };
+    if (this.state.backpack.length === 0) return { ok: false, count: 0, earned: 0, skippedProtected: 0 };
     const linTier = getAffinityTier(this.state.npcAffinity.linniang || 0).current;
     const bonusMul = 1 + linTier.discount * 0.75;
+
+    const kept = [];
     let earned = 0;
-    const count = this.state.backpack.length;
+    let count = 0;
+    let skippedProtected = 0;
     for (const item of this.state.backpack) {
-      earned += Math.round(item.price * bonusMul);
+      if (item.protected) {
+        kept.push(item);
+        skippedProtected += 1;
+      } else {
+        earned += Math.round(item.price * bonusMul);
+        count += 1;
+      }
     }
-    this.state.backpack = [];
+    if (count === 0) {
+      return {
+        ok: false,
+        count: 0,
+        earned: 0,
+        skippedProtected,
+        msg: `鱼护中 ${skippedProtected} 尾均为受保护的异变鱼，已自动保留。`,
+      };
+    }
+    this.state.backpack = kept;
     this.state.gold += earned;
     this.emit();
-    return { ok: true, count, earned };
+    return { ok: true, count, earned, skippedProtected };
+  }
+
+  // ---- 事务提交与失败回滚（确保三仓移动与同步保存强一致） ----
+  commitOrRollback(rollbackFn) {
+    if (this.persist) {
+      const saveRes = this.saveToSlot(this.activeSlot);
+      if (!saveRes.ok) {
+        rollbackFn?.();
+        return { ok: false, msg: saveRes.msg || '存档写入失败，已自动回滚本次移动。' };
+      }
+    }
+    for (const fn of this.listeners) {
+      fn(this.state);
+    }
+    return { ok: true };
+  }
+
+  ensurePondState() {
+    if (!this.state.pond || typeof this.state.pond !== 'object') {
+      this.state.pond = createDefaultPondState();
+    }
+    if (!Array.isArray(this.state.pond.fishes)) {
+      this.state.pond.fishes = [];
+    }
+    return this.state.pond;
+  }
+
+  getPondState() {
+    return this.ensurePondState();
+  }
+
+  getPondTierInfo() {
+    return getPondTier(this.ensurePondState().level);
+  }
+
+  getPondCapacity() {
+    return this.getPondTierInfo().capacity;
+  }
+
+  matchFishItem(item, idOrUid) {
+    if (!item) return false;
+    if (typeof idOrUid === 'string') return item.instanceId === idOrUid || String(item.uid) === idOrUid;
+    return item.uid === idOrUid;
+  }
+
+  findFishLocation(idOrUid) {
+    const bpIdx = this.state.backpack.findIndex((c) => this.matchFishItem(c, idOrUid));
+    if (bpIdx !== -1) return { source: 'backpack', index: bpIdx, item: this.state.backpack[bpIdx] };
+    const stIdx = this.state.storage.findIndex((c) => this.matchFishItem(c, idOrUid));
+    if (stIdx !== -1) return { source: 'storage', index: stIdx, item: this.state.storage[stIdx] };
+    const pond = this.ensurePondState();
+    const pIdx = pond.fishes.findIndex((c) => this.matchFishItem(c, idOrUid));
+    if (pIdx !== -1) return { source: 'pond', index: pIdx, item: pond.fishes[pIdx] };
+    return null;
+  }
+
+  /**
+   * 原子将鱼从背包或存储箱移入青溪别院活水鱼池。
+   * - 满池不自动替换，直接拒绝；
+   * - 严格保持三仓唯一性，防止连点重复写入；
+   * - 自动检测首次入池解锁荷花、三种不同鱼类同池解锁石灯；
+   * - 同步保存失败自动回滚。
+   */
+  moveFishToPond(idOrUid, preferredSource = null) {
+    const pond = this.ensurePondState();
+    const cap = this.getPondCapacity();
+
+    if (pond.fishes.some((c) => this.matchFishItem(c, idOrUid))) {
+      return { ok: false, code: 'ALREADY_IN_POND', msg: '这尾鱼已在青溪别院鱼池中游弋。' };
+    }
+    if (pond.fishes.length >= cap) {
+      return { ok: false, code: 'POND_FULL', msg: `别院鱼池已满（${pond.fishes.length}/${cap} 尾），请先移回一尾至背箱。` };
+    }
+
+    let source = null;
+    let list = null;
+    let idx = -1;
+    if (preferredSource === 'backpack' || preferredSource === 'storage') {
+      const candidate = preferredSource === 'storage' ? this.state.storage : this.state.backpack;
+      const found = candidate.findIndex((c) => this.matchFishItem(c, idOrUid));
+      if (found !== -1) {
+        source = preferredSource;
+        list = candidate;
+        idx = found;
+      }
+    }
+    if (idx === -1) {
+      const loc = this.findFishLocation(idOrUid);
+      if (!loc || loc.source === 'pond') {
+        return { ok: false, code: 'NOT_FOUND', msg: '未在鱼护或背箱中找到该尾鱼。' };
+      }
+      source = loc.source;
+      list = source === 'storage' ? this.state.storage : this.state.backpack;
+      idx = loc.index;
+    }
+
+    // 快照以供失败回滚
+    const prevSourceList = [...list];
+    const prevPondFishes = [...pond.fishes];
+    const prevUnlocked = { ...pond.unlockedDecors };
+    const prevActive = { ...pond.activeDecors };
+    const prevTotalPlaced = pond.totalPlacedEver || 0;
+
+    const [item] = list.splice(idx, 1);
+    // 再次校验实例 ID 唯一性
+    if (pond.fishes.some((f) => f.instanceId === item.instanceId)) {
+      list.splice(idx, 0, item);
+      return { ok: false, code: 'DUPLICATE', msg: '该尾鱼已在池中。' };
+    }
+
+    pond.fishes.push(item);
+    pond.totalPlacedEver = prevTotalPlaced + 1;
+
+    const newlyUnlockedDecors = [];
+    if (!pond.unlockedDecors.pond_lotus) {
+      pond.unlockedDecors.pond_lotus = true;
+      pond.activeDecors.pond_lotus = true;
+      newlyUnlockedDecors.push('pond_lotus');
+    }
+    const distinctSpecies = new Set(pond.fishes.map((f) => f.fishId)).size;
+    if (!pond.unlockedDecors.pond_lamp && distinctSpecies >= 3) {
+      pond.unlockedDecors.pond_lamp = true;
+      pond.activeDecors.pond_lamp = true;
+      newlyUnlockedDecors.push('pond_lamp');
+    }
+
+    const commit = this.commitOrRollback(() => {
+      if (source === 'storage') this.state.storage = prevSourceList;
+      else this.state.backpack = prevSourceList;
+      pond.fishes = prevPondFishes;
+      pond.unlockedDecors = prevUnlocked;
+      pond.activeDecors = prevActive;
+      pond.totalPlacedEver = prevTotalPlaced;
+    });
+    if (!commit.ok) return commit;
+
+    return {
+      ok: true,
+      item,
+      fromSource: source,
+      newlyUnlockedDecors,
+      pondCount: pond.fishes.length,
+      pondCapacity: cap,
+    };
+  }
+
+  /**
+   * 原子将鱼从青溪别院鱼池移回背箱（默认 storage）或鱼护（backpack）。
+   * 满箱拒绝，同步保存失败自动回滚。
+   */
+  moveFishFromPond(idOrUid, targetSource = 'storage') {
+    const pond = this.ensurePondState();
+    const idx = pond.fishes.findIndex((c) => this.matchFishItem(c, idOrUid));
+    if (idx === -1) {
+      return { ok: false, code: 'NOT_FOUND', msg: '鱼池中未找到该尾鱼。' };
+    }
+
+    const toStorage = targetSource !== 'backpack';
+    const targetList = toStorage ? this.state.storage : this.state.backpack;
+    const cap = toStorage ? this.getStorageGear().capacity : this.getBackpackGear().capacity;
+    if (targetList.length >= cap) {
+      return {
+        ok: false,
+        code: toStorage ? 'STORAGE_FULL' : 'BACKPACK_FULL',
+        msg: toStorage
+          ? '小院存储箱已满，请先清理或找阿木扩建存储箱。'
+          : '随身鱼护已满，请先清理或找老鲁升级鱼护。',
+      };
+    }
+
+    const prevPondFishes = [...pond.fishes];
+    const prevTargetList = [...targetList];
+
+    const [item] = pond.fishes.splice(idx, 1);
+    if (targetList.some((c) => c.instanceId === item.instanceId)) {
+      pond.fishes = prevPondFishes;
+      return { ok: false, code: 'DUPLICATE', msg: '目标仓库已存在该尾鱼。' };
+    }
+    targetList.push(item);
+
+    const commit = this.commitOrRollback(() => {
+      pond.fishes = prevPondFishes;
+      if (toStorage) this.state.storage = prevTargetList;
+      else this.state.backpack = prevTargetList;
+    });
+    if (!commit.ok) return commit;
+
+    return { ok: true, item, targetSource: toStorage ? 'storage' : 'backpack' };
+  }
+
+  renamePondFish(idOrUid, rawNickname) {
+    const pond = this.ensurePondState();
+    const item = pond.fishes.find((c) => this.matchFishItem(c, idOrUid));
+    if (!item) return { ok: false, msg: '未找到池中该尾鱼。' };
+    const clean = String(rawNickname || '')
+      .replace(/[\r\n\t]/g, ' ')
+      .trim()
+      .slice(0, 10);
+    const prev = item.nickname || '';
+    item.nickname = clean;
+    const commit = this.commitOrRollback(() => {
+      item.nickname = prev;
+    });
+    if (!commit.ok) return commit;
+    return { ok: true, nickname: clean, item };
+  }
+
+  togglePondDecor(decorId) {
+    const pond = this.ensurePondState();
+    if (!pond.unlockedDecors?.[decorId]) {
+      return { ok: false, msg: '该庭院摆件尚未解锁。' };
+    }
+    const prev = Boolean(pond.activeDecors[decorId]);
+    pond.activeDecors[decorId] = !prev;
+    const commit = this.commitOrRollback(() => {
+      pond.activeDecors[decorId] = prev;
+    });
+    if (!commit.ok) return commit;
+    return { ok: true, active: pond.activeDecors[decorId] };
   }
 
   moveToStorage(catchUid) {
     if (this.state.storage.length >= this.getStorageGear().capacity) {
-      return { ok: false, msg: '镇上存储箱已满，可去阿木船坊扩建存储箱。' };
+      return { ok: false, msg: '小院存储箱已满，可去阿木船坊扩建存储箱。' };
     }
-    const idx = this.state.backpack.findIndex((c) => c.uid === catchUid);
-    if (idx === -1) return { ok: false, msg: '背包中未找到该鱼。' };
+    const idx = this.state.backpack.findIndex((c) => this.matchFishItem(c, catchUid));
+    if (idx === -1) return { ok: false, msg: '随身鱼护中未找到该鱼。' };
+    const prevBp = [...this.state.backpack];
+    const prevSt = [...this.state.storage];
     const [item] = this.state.backpack.splice(idx, 1);
+    if (this.state.storage.some((c) => c.instanceId === item.instanceId)) {
+      this.state.backpack = prevBp;
+      return { ok: false, msg: '存储箱中已存在该尾鱼。' };
+    }
     this.state.storage.push(item);
-    this.emit();
-    return { ok: true };
+    return this.commitOrRollback(() => {
+      this.state.backpack = prevBp;
+      this.state.storage = prevSt;
+    });
   }
 
   moveToBackpack(catchUid) {
     if (this.state.backpack.length >= this.getBackpackGear().capacity) {
-      return { ok: false, msg: '随身背包已满，请先清理或找老鲁升级背包。' };
+      return { ok: false, msg: '随身鱼护已满，请先清理或找老鲁升级鱼护。' };
     }
-    const idx = this.state.storage.findIndex((c) => c.uid === catchUid);
+    const idx = this.state.storage.findIndex((c) => this.matchFishItem(c, catchUid));
     if (idx === -1) return { ok: false, msg: '存储箱中未找到该鱼。' };
+    const prevBp = [...this.state.backpack];
+    const prevSt = [...this.state.storage];
     const [item] = this.state.storage.splice(idx, 1);
+    if (this.state.backpack.some((c) => c.instanceId === item.instanceId)) {
+      this.state.storage = prevSt;
+      return { ok: false, msg: '随身鱼护中已存在该尾鱼。' };
+    }
     this.state.backpack.push(item);
-    this.emit();
-    return { ok: true };
+    return this.commitOrRollback(() => {
+      this.state.backpack = prevBp;
+      this.state.storage = prevSt;
+    });
   }
 
   buyBait(baitId) {

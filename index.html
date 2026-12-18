@@ -3,24 +3,36 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
-  <meta name="description" content="国风奇幻竖屏单手垂钓游戏——控深诱鱼、轻张力搏鱼、古镇居民好感与悬赏委托，一路向太古神兽进发！" />
-  <meta name="theme-color" content="#0c171f" />
+  <meta name="description" content="国风奇幻竖屏单手垂钓游戏——控深诱鱼、轻张力搏鱼、青溪古镇实景与山海异兽探索！" />
+  <meta name="theme-color" content="#102B32" />
   <meta name="mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <meta property="og:title" content="沧澜垂钓 · Jade Abyss" />
-  <meta property="og:description" content="一指抛竿控深诱灵鱼，经营青溪古镇，从浅湾一路征服远古神兽！" />
+  <meta property="og:description" content="一竿入碧水，万象藏山海。国风治愈系垂钓探索 RPG。" />
   <title>沧澜垂钓 · Jade Abyss</title>
-  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Ccircle cx='32' cy='32' r='30' fill='%23183340' stroke='%23e7be63' stroke-width='4'/%3E%3Ctext x='32' y='43' font-size='32' text-anchor='middle'%3E%F0%9F%8E%A3%3C/text%3E%3C/svg%3E" />
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Ccircle cx='32' cy='32' r='30' fill='%23102B32' stroke='%23C9A45C' stroke-width='3.5'/%3E%3Cpath d='M16 32c6-9 16-12 26-7l8-6v26l-8-6c-10 5-20 2-26-7Z' fill='none' stroke='%23F3E9D2' stroke-width='3' stroke-linejoin='round'/%3E%3Ccircle cx='25' cy='30' r='2.2' fill='%23C9A45C'/%3E%3C/svg%3E" />
+  <!-- 国风书法字体异步加载，离线/首帧零阻塞优雅回退系统楷体/宋体 -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Ma+Shan+Zheng&display=swap" media="print" onload="this.media='all'" />
   <style>
     :root {
-      --ink-bg: #0c171f;
-      --ink-card: rgba(16, 29, 37, 0.92);
-      --xuan-text: #f6efe0;
-      --muted: #9eb7b0;
-      --jade: #58c9b9;
-      --gold: #e7be63;
-      --vermilion: #d95443;
-      --border: rgba(231, 190, 99, 0.28);
+      /* 统一国风五色体系 */
+      --ink-cyan: #102B32;
+      --ink-deep: #091B20;
+      --ink-card: rgba(16, 43, 50, 0.92);
+      --jade: #287C72;
+      --sky-cyan: #8ABFBE;
+      --xuan-text: #F3E9D2;
+      --muted: #98B8B5;
+      --gold: #C9A45C;
+      --vermilion: #B63D31;
+      --moon-silver: #C8DDE5;
+      --abyss-purple: #76649D;
+      --border: rgba(201, 164, 92, 0.36);
+      --font-calligraphy: "Ma Shan Zheng", "Kaiti SC", "STKaiti", "Songti SC", "STSong", serif;
+      --font-serif: "Songti SC", "STSong", "Noto Serif SC", "PingFang SC", serif;
+      --font-sans: "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
     }
 
     * {
@@ -35,11 +47,37 @@
       width: 100%;
       height: 100%;
       overflow: hidden;
-      background: radial-gradient(circle at 50% 25%, #1d3138 0%, #091218 80%);
+      background: radial-gradient(circle at 50% 24%, #183a42 0%, #09181d 82%);
       color: var(--xuan-text);
-      font-family: "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+      font-family: var(--font-sans);
       display: flex;
       align-items: center;
+      justify-content: center;
+    }
+
+    /* 通用手绘线性国风 SVG 图标 */
+    .gf-ico {
+      width: 16px;
+      height: 16px;
+      flex-shrink: 0;
+      display: inline-block;
+      vertical-align: middle;
+    }
+
+    .bait-svg {
+      width: 16px;
+      height: 16px;
+      flex-shrink: 0;
+      display: inline-block;
+    }
+
+    .inline-ico {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+    }
+
+    .inline-ico.center {
       justify-content: center;
     }
 
@@ -50,7 +88,7 @@
       height: min(100dvh, calc(100vw * 16 / 9));
       max-height: 100dvh;
       aspect-ratio: 9 / 16;
-      background: var(--ink-bg);
+      background: var(--ink-cyan);
       overflow: hidden;
       box-shadow: 0 24px 64px rgba(0, 0, 0, 0.65);
       border-radius: 14px;
@@ -71,12 +109,12 @@
       touch-action: none;
     }
 
-    /* Top-left HUD (keeps top-right 110x88 capsule safe zone clean) */
+    /* Top-left HUD (keeps top-right safe zone clean) */
     #top-hud {
       position: absolute;
       top: 12px;
       left: 12px;
-      right: 112px;
+      right: 104px;
       display: flex;
       flex-direction: column;
       gap: 6px;
@@ -86,62 +124,78 @@
     .hud-pill {
       display: inline-flex;
       align-items: center;
-      gap: 8px;
-      background: rgba(12, 23, 31, 0.72);
+      gap: 7px;
+      background: rgba(16, 43, 50, 0.8);
       border: 1px solid var(--border);
       backdrop-filter: blur(6px);
-      border-radius: 999px;
+      border-radius: 10px;
       padding: 5px 11px;
       font-size: 12px;
       width: fit-content;
       max-width: 100%;
+      box-shadow: 0 4px 12px rgba(6, 16, 20, 0.32);
     }
 
     .hud-water {
-      font-family: "Songti SC", "STSong", serif;
+      font-family: var(--font-serif);
       font-weight: 700;
       color: var(--gold);
       font-size: 14px;
+      letter-spacing: 0.5px;
     }
 
     .hud-gold {
-      color: #ffe097;
+      color: var(--xuan-text);
       font-weight: 700;
     }
 
+    .hud-bag {
+      color: var(--sky-cyan);
+    }
+
     .hud-bag.full {
-      color: #ff8c7a;
+      color: #f08a7e;
       font-weight: 700;
     }
 
     .hud-weather-btn {
       pointer-events: auto;
-      background: rgba(255, 255, 255, 0.09);
-      border: 1px solid rgba(231, 190, 99, 0.35);
-      color: #f5ebd4;
-      border-radius: 999px;
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      background: rgba(201, 164, 92, 0.14);
+      border: 1px solid rgba(201, 164, 92, 0.45);
+      color: var(--xuan-text);
+      border-radius: 8px;
       padding: 2px 7px;
       font-size: 11px;
       cursor: pointer;
+    }
+
+    .hud-weather-btn .gf-ico {
+      width: 13px;
+      height: 13px;
+      color: var(--gold);
     }
 
     .dura-wrap {
       display: flex;
       align-items: center;
       gap: 6px;
-      background: rgba(12, 23, 31, 0.68);
-      border: 1px solid rgba(255, 255, 255, 0.14);
-      border-radius: 999px;
-      padding: 4px 10px;
-      width: 222px;
+      background: rgba(16, 43, 50, 0.78);
+      border: 1px solid rgba(138, 191, 190, 0.25);
+      border-radius: 10px;
+      padding: 4px 9px;
+      width: 236px;
+      max-width: 100%;
       font-size: 11px;
-      color: #cde3dc;
+      color: var(--moon-silver);
     }
 
     .dura-bar {
       flex: 1;
       height: 6px;
-      background: rgba(255, 255, 255, 0.14);
+      background: rgba(243, 233, 210, 0.14);
       border-radius: 4px;
       overflow: hidden;
     }
@@ -153,10 +207,10 @@
       transition: width 0.2s;
     }
 
-    /* Subtle floating utility icons below top-right safe zone */
+    /* Side utility buttons (copper bell / scroll book / tune) */
     #side-tools {
       position: absolute;
-      top: 96px;
+      top: 92px;
       right: 10px;
       display: flex;
       flex-direction: column;
@@ -166,36 +220,48 @@
     .icon-btn {
       width: 38px;
       height: 38px;
-      border-radius: 50%;
+      border-radius: 11px;
       border: 1px solid var(--border);
-      background: rgba(14, 26, 34, 0.78);
+      background: linear-gradient(180deg, rgba(22, 54, 62, 0.9), rgba(12, 32, 38, 0.92));
       color: var(--xuan-text);
-      font-size: 16px;
       cursor: pointer;
       display: grid;
       place-items: center;
+      box-shadow: 0 4px 12px rgba(0, 0, 0, 0.35);
     }
 
-    /* Bottom One-Hand Thumb Dock */
+    .icon-btn .gf-ico {
+      width: 18px;
+      height: 18px;
+      color: var(--gold);
+    }
+
+    /* Bottom One-Hand Thumb Dock (漆木描金收线轮 + 外围张力环) */
     #bottom-dock {
       position: absolute;
       left: 0;
       right: 0;
       bottom: 0;
-      padding: 10px 12px max(56px, calc(env(safe-area-inset-bottom) + 50px));
-      background: linear-gradient(to top, rgba(7, 15, 21, 0.98) 68%, rgba(7, 15, 21, 0));
+      padding: 6px 12px max(18px, calc(env(safe-area-inset-bottom) + 14px));
+      background: linear-gradient(to top, rgba(8, 21, 26, 0.96) 54%, rgba(8, 21, 26, 0.65) 82%, rgba(8, 21, 26, 0));
       display: flex;
       flex-direction: column;
-      gap: 8px;
+      gap: 6px;
     }
 
     #bait-strip {
       display: flex;
       gap: 6px;
-      justify-content: flex-start;
+      justify-content: center;
       overflow-x: auto;
       padding: 0 2px 2px;
       scrollbar-width: none;
+      transition: opacity 0.18s ease;
+    }
+
+    #bottom-dock.in-fight #bait-strip {
+      opacity: 0;
+      pointer-events: none;
     }
 
     #bait-strip::-webkit-scrollbar {
@@ -207,56 +273,58 @@
       display: inline-flex;
       align-items: center;
       gap: 5px;
-      padding: 5px 9px;
-      border-radius: 999px;
-      border: 1px solid rgba(255, 255, 255, 0.16);
-      background: rgba(16, 30, 39, 0.85);
+      padding: 4px 10px;
+      border-radius: 9px;
+      border: 1px solid rgba(138, 191, 190, 0.24);
+      background: rgba(16, 43, 50, 0.88);
       color: var(--xuan-text);
       font-size: 12px;
       cursor: pointer;
+      transition: border-color 0.16s, background 0.16s;
     }
 
     .bait-chip.active {
       border-color: var(--gold);
-      background: rgba(231, 190, 99, 0.22);
+      background: rgba(201, 164, 92, 0.22);
       color: #fff8e6;
+      box-shadow: 0 0 10px rgba(201, 164, 92, 0.22);
     }
 
     .bait-chip.empty {
-      opacity: 0.48;
-    }
-
-    .bait-dot {
-      display: inline-block;
-      width: 8px;
-      height: 8px;
-      border-radius: 50%;
+      opacity: 0.5;
     }
 
     .action-row {
       display: grid;
-      grid-template-columns: 78px 1fr 78px;
-      gap: 8px;
+      grid-template-columns: 1fr 116px 1fr;
+      gap: 10px;
       align-items: center;
     }
 
     .btn-sub {
-      height: 52px;
-      border-radius: 14px;
+      height: 48px;
+      border-radius: 12px;
       border: 1px solid var(--border);
-      background: rgba(20, 36, 46, 0.9);
+      background: linear-gradient(180deg, rgba(22, 54, 62, 0.94), rgba(13, 34, 40, 0.96));
       color: var(--xuan-text);
-      font-size: 12px;
+      font-family: var(--font-serif);
+      font-size: 14px;
       font-weight: 600;
+      letter-spacing: 0.6px;
       cursor: pointer;
-      padding: 0 6px;
+      padding: 0 8px;
+      box-shadow: inset 0 1px 0 rgba(243, 233, 210, 0.12), 0 5px 14px rgba(0, 0, 0, 0.35);
+    }
+
+    .btn-sub:active {
+      transform: scale(0.97);
     }
 
     .btn-sub.town-btn {
       position: relative;
-      border-color: rgba(231, 190, 99, 0.55);
-      color: #ffe39e;
-      background: linear-gradient(180deg, rgba(66, 48, 28, 0.92), rgba(35, 26, 17, 0.94));
+      border-color: rgba(201, 164, 92, 0.62);
+      color: var(--xuan-text);
+      background: linear-gradient(180deg, rgba(72, 49, 30, 0.94), rgba(40, 27, 17, 0.96));
     }
 
     .badge-dot {
@@ -267,9 +335,10 @@
       height: 18px;
       padding: 0 5px;
       border-radius: 999px;
-      background: #d9483b;
-      border: 1.5px solid #fff3d6;
+      background: var(--vermilion);
+      border: 1.5px solid var(--xuan-text);
       color: #fff;
+      font-family: var(--font-sans);
       font-size: 10px;
       font-weight: 700;
       line-height: 15px;
@@ -277,49 +346,158 @@
       pointer-events: none;
     }
 
-    #btn-primary {
-      height: 58px;
-      border-radius: 18px;
-      border: 2px solid #f0cf85;
-      background: linear-gradient(180deg, #2d7c73 0%, #1c5350 100%);
-      color: #fffaf0;
-      font-size: 18px;
+    /* 圆形漆木描金收线轮 + 外围 SVG 张力圆环 */
+    .reel-btn-wrap {
+      position: relative;
+      width: 112px;
+      height: 112px;
+      margin: -14px auto -4px;
+      display: grid;
+      place-items: center;
+    }
+
+    .tension-ring-svg {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      transform: rotate(-90deg);
+      pointer-events: none;
+      overflow: visible;
+    }
+
+    .tension-ring-bg {
+      fill: none;
+      stroke: rgba(201, 164, 92, 0.24);
+      stroke-width: 5.5;
+    }
+
+    .tension-ring-fill {
+      fill: none;
+      stroke: var(--jade);
+      stroke-width: 6.5;
+      stroke-linecap: round;
+      stroke-dasharray: 314.16;
+      stroke-dashoffset: 314.16;
+      transition: stroke 0.12s;
+    }
+
+    .reel-btn-wrap.is-danger .tension-ring-fill {
+      filter: drop-shadow(0 0 6px rgba(182, 61, 49, 0.85));
+    }
+
+    #tension-ring-label {
+      position: absolute;
+      top: -12px;
+      left: 50%;
+      transform: translateX(-50%);
+      padding: 1px 8px;
+      border-radius: 999px;
+      background: rgba(16, 43, 50, 0.92);
+      border: 1px solid rgba(201, 164, 92, 0.55);
+      color: var(--xuan-text);
+      font-size: 10px;
       font-weight: 700;
-      letter-spacing: 1px;
+      white-space: nowrap;
+      pointer-events: none;
+      opacity: 0;
+      transition: opacity 0.15s;
+    }
+
+    .reel-btn-wrap.in-fight #tension-ring-label {
+      opacity: 1;
+    }
+
+    .reel-btn-wrap.is-danger #tension-ring-label {
+      background: rgba(182, 61, 49, 0.95);
+      border-color: var(--xuan-text);
+    }
+
+    #btn-primary {
+      position: relative;
+      width: 90px;
+      height: 90px;
+      border-radius: 50%;
+      border: 2px solid var(--gold);
+      background: radial-gradient(circle at 38% 30%, #349184 0%, #1d5d56 64%, #102B32 100%);
+      color: var(--xuan-text);
+      font-family: var(--font-serif);
+      font-size: 15px;
+      font-weight: 700;
+      line-height: 1.25;
+      letter-spacing: 0.8px;
       cursor: pointer;
-      box-shadow: 0 6px 20px rgba(0, 0, 0, 0.4);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      text-align: center;
+      padding: 8px;
+      box-shadow: inset 0 2px 6px rgba(243, 233, 210, 0.22), 0 8px 22px rgba(0, 0, 0, 0.48);
       touch-action: none;
+      overflow: hidden;
     }
 
     #btn-primary:active {
-      transform: scale(0.97);
+      transform: scale(0.95);
+    }
+
+    /* 收线轮鱼线纹路，按住收线时缓慢旋转 */
+    .reel-spokes {
+      position: absolute;
+      inset: 5px;
+      border-radius: 50%;
+      border: 1px dashed rgba(243, 233, 210, 0.34);
+      pointer-events: none;
+    }
+
+    .reel-spokes::after {
+      content: "";
+      position: absolute;
+      inset: 7px;
+      border-radius: 50%;
+      border: 1px solid rgba(201, 164, 92, 0.28);
+    }
+
+    @keyframes spinReel {
+      from { transform: rotate(0deg); }
+      to { transform: rotate(360deg); }
+    }
+
+    #btn-primary.is-reeling .reel-spokes {
+      animation: spinReel 1.4s linear infinite;
+    }
+
+    #btn-primary-text {
+      position: relative;
+      z-index: 2;
+      text-shadow: 0 2px 6px rgba(0, 0, 0, 0.55);
     }
 
     #btn-primary.phase-bite {
-      background: linear-gradient(180deg, #d8962e, #9f6315);
-      border-color: #fff0b8;
+      background: radial-gradient(circle at 38% 30%, #dba03b 0%, #9b6417 70%, #5b380b 100%);
+      border-color: var(--xuan-text);
     }
 
     #btn-primary.phase-surge {
-      background: linear-gradient(180deg, #c93b3b, #851d1d);
-      border-color: #ffb8b8;
+      background: radial-gradient(circle at 38% 30%, #d44d3f 0%, #992a20 68%, #5e1510 100%);
+      border-color: var(--xuan-text);
     }
 
     #btn-primary.phase-calm {
-      background: linear-gradient(180deg, #32947f, #1d6358);
+      background: radial-gradient(circle at 38% 30%, #379d8c 0%, #206a61 68%, #102B32 100%);
     }
 
     /* Toast */
     #toast-banner {
       position: absolute;
-      bottom: 186px;
+      bottom: 168px;
       left: 50%;
       transform: translateX(-50%) translateY(10px);
-      background: rgba(14, 24, 30, 0.94);
+      background: rgba(16, 43, 50, 0.95);
       border: 1px solid var(--gold);
-      color: #fff6dc;
+      color: var(--xuan-text);
       padding: 7px 14px;
-      border-radius: 999px;
+      border-radius: 10px;
       font-size: 12px;
       white-space: nowrap;
       max-width: 90%;
@@ -329,6 +507,7 @@
       pointer-events: none;
       transition: opacity 0.22s, transform 0.22s;
       z-index: 50;
+      box-shadow: 0 6px 20px rgba(0, 0, 0, 0.45);
     }
 
     #toast-banner.show {
@@ -336,61 +515,138 @@
       transform: translateX(-50%) translateY(0);
     }
 
-    /* Start Overlay */
+    /* ==================== 动态国风启动首页 (jade-dawn.webp) ==================== */
     #start-overlay {
       position: absolute;
       inset: 0;
-      background: linear-gradient(180deg, rgba(11, 22, 30, 0.62) 0%, rgba(10, 18, 25, 0.88) 72%);
+      background: var(--ink-cyan);
+      z-index: 40;
+      overflow: hidden;
+    }
+
+    #start-canvas {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      display: block;
+    }
+
+    .start-title-wrap {
+      position: absolute;
+      left: 0;
+      right: 0;
+      top: 7%;
       display: flex;
       flex-direction: column;
       align-items: center;
-      justify-content: center;
-      padding: 28px;
       text-align: center;
-      z-index: 40;
+      padding: 0 18px;
+      pointer-events: none;
+      transition: opacity 0.35s ease, transform 0.4s ease;
     }
 
-    .title-seal {
-      font-size: 12px;
-      letter-spacing: 3px;
-      color: var(--gold);
-      border: 1px solid var(--border);
-      padding: 4px 12px;
-      border-radius: 999px;
-      margin-bottom: 12px;
+    #start-overlay.is-departing .start-title-wrap,
+    #start-overlay.is-departing .start-action-wrap {
+      opacity: 0;
+      transform: translateY(-8px);
+      pointer-events: none;
+    }
+
+    .start-title-row {
+      display: inline-flex;
+      align-items: center;
+      gap: 10px;
     }
 
     .game-title {
-      font-family: "Songti SC", "STSong", serif;
-      font-size: 38px;
-      margin: 0 0 8px;
-      letter-spacing: 4px;
-      color: #fff7e2;
-      text-shadow: 0 4px 18px rgba(0, 0, 0, 0.6);
+      font-family: var(--font-calligraphy);
+      font-size: clamp(44px, 11vw, 56px);
+      font-weight: 400;
+      margin: 0;
+      letter-spacing: 8px;
+      color: var(--ink-cyan);
+      text-shadow: 0 2px 14px rgba(243, 233, 210, 0.92), 0 0 2px rgba(243, 233, 210, 0.95);
     }
 
-    .game-sub {
-      font-size: 13px;
-      line-height: 1.7;
-      color: #c8dcd5;
-      margin: 0 0 26px;
-      max-width: 290px;
+    .title-seal-stamp {
+      display: inline-flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      width: 24px;
+      padding: 4px 0;
+      border-radius: 4px;
+      background: var(--vermilion);
+      border: 1px solid rgba(243, 233, 210, 0.78);
+      color: var(--xuan-text);
+      font-family: var(--font-serif);
+      font-size: 11px;
+      line-height: 1.15;
+      box-shadow: 0 3px 10px rgba(182, 61, 49, 0.42);
+    }
+
+    .game-tagline {
+      margin: 6px 0 0;
+      font-family: var(--font-serif);
+      font-size: 14px;
+      letter-spacing: 3.5px;
+      color: rgba(16, 43, 50, 0.88);
+      text-shadow: 0 1px 10px rgba(243, 233, 210, 0.95);
+    }
+
+    .start-action-wrap {
+      position: absolute;
+      left: 0;
+      right: 0;
+      bottom: 8%;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 10px;
+      padding: 0 24px;
+      transition: opacity 0.3s ease, transform 0.35s ease;
     }
 
     #start {
-      padding: 14px 44px;
-      border-radius: 999px;
-      border: 2px solid #f0cf85;
-      background: linear-gradient(180deg, #c64b3b, #8f2d21);
-      color: #fffaf0;
-      font-size: 18px;
+      min-width: 198px;
+      padding: 13px 38px;
+      border-radius: 12px;
+      border: 1.5px solid var(--gold);
+      background: linear-gradient(180deg, rgba(182, 61, 49, 0.95), rgba(132, 39, 30, 0.97));
+      color: var(--xuan-text);
+      font-family: var(--font-serif);
+      font-size: 19px;
       font-weight: 700;
-      letter-spacing: 3px;
+      letter-spacing: 4px;
       cursor: pointer;
-      box-shadow: 0 10px 28px rgba(198, 75, 59, 0.45);
+      box-shadow: inset 0 1px 0 rgba(243, 233, 210, 0.35), 0 10px 26px rgba(8, 21, 26, 0.62);
     }
 
-    /* Town Overlay */
+    #start:active {
+      transform: scale(0.97);
+    }
+
+    .start-sub-links {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .start-link-btn {
+      padding: 5px 13px;
+      border-radius: 999px;
+      border: 1px solid rgba(201, 164, 92, 0.45);
+      background: rgba(16, 43, 50, 0.72);
+      color: var(--xuan-text);
+      font-family: var(--font-serif);
+      font-size: 12px;
+      letter-spacing: 1px;
+      cursor: pointer;
+      backdrop-filter: blur(4px);
+    }
+
+    /* ==================== Town Overlay & 实景古镇场景 ==================== */
     .hidden {
       display: none !important;
     }
@@ -398,55 +654,98 @@
     #town-overlay {
       position: absolute;
       inset: 0;
-      background: rgba(9, 17, 23, 0.96);
+      background: var(--ink-cyan);
       display: flex;
       flex-direction: column;
       z-index: 30;
     }
 
     .town-header {
-      padding: 14px 14px 10px;
+      padding: 12px 12px 10px;
       border-bottom: 1px solid var(--border);
       display: flex;
       align-items: center;
       justify-content: space-between;
       gap: 8px;
-      background: linear-gradient(180deg, #1b2a33, #111d24);
+      background: linear-gradient(180deg, #163942, #102B32);
+    }
+
+    .town-head-left {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      min-width: 0;
+    }
+
+    #btn-town-back {
+      display: inline-flex;
+      align-items: center;
+      gap: 2px;
+      padding: 6px 8px;
+      border-radius: 9px;
+      border: 1px solid var(--border);
+      background: rgba(243, 233, 210, 0.08);
+      color: var(--xuan-text);
+      font-size: 12px;
+      cursor: pointer;
+      flex-shrink: 0;
     }
 
     .town-title {
-      font-family: "Songti SC", "STSong", serif;
-      font-size: 20px;
+      font-family: var(--font-serif);
+      font-size: 19px;
       color: var(--gold);
       font-weight: 700;
+      letter-spacing: 1px;
+    }
+
+    .town-title .gf-ico {
+      color: var(--vermilion);
+      width: 18px;
+      height: 18px;
     }
 
     .town-sub {
       font-size: 11px;
-      color: var(--muted);
+      color: var(--sky-cyan);
       margin-top: 2px;
     }
 
     .town-gold-box {
       display: flex;
       align-items: center;
-      gap: 8px;
+      gap: 6px;
+      flex-shrink: 0;
     }
 
     #town-gold {
       font-weight: 700;
-      color: #ffe097;
-      font-size: 14px;
+      color: var(--xuan-text);
+      font-size: 13px;
+    }
+
+    #btn-town-save {
+      width: 34px;
+      height: 34px;
+      border-radius: 9px;
+      border: 1px solid var(--border);
+      background: rgba(243, 233, 210, 0.08);
+      color: var(--gold);
+      display: grid;
+      place-items: center;
+      cursor: pointer;
     }
 
     #btn-sail-out {
-      padding: 8px 14px;
-      border-radius: 12px;
-      border: 1px solid #f0cf85;
-      background: linear-gradient(180deg, #2f857b, #1e5753);
-      color: #fffaf0;
+      padding: 7px 12px;
+      border-radius: 10px;
+      border: 1px solid var(--gold);
+      background: linear-gradient(180deg, #2e8d82, #1f5f58);
+      color: var(--xuan-text);
+      font-family: var(--font-serif);
       font-size: 13px;
       font-weight: 700;
+      letter-spacing: 0.6px;
       cursor: pointer;
     }
 
@@ -455,36 +754,200 @@
       grid-template-columns: repeat(5, 1fr);
       gap: 5px;
       padding: 8px 10px;
-      background: #101b22;
-      border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+      background: #0d242a;
+      border-bottom: 1px solid rgba(201, 164, 92, 0.2);
     }
 
     .town-tab {
       position: relative;
-      padding: 8px 2px;
-      border-radius: 10px;
+      padding: 7px 2px;
+      border-radius: 9px;
       border: 1px solid transparent;
-      background: rgba(255, 255, 255, 0.04);
+      background: rgba(243, 233, 210, 0.04);
       color: var(--muted);
-      font-size: 12px;
+      font-family: var(--font-serif);
+      font-size: 13px;
       font-weight: 600;
       cursor: pointer;
     }
 
     .town-tab.active {
       border-color: var(--gold);
-      background: rgba(231, 190, 99, 0.16);
-      color: #fff6dc;
+      background: rgba(201, 164, 92, 0.18);
+      color: var(--xuan-text);
     }
 
     #town-body {
       flex: 1;
       overflow-y: auto;
-      padding: 12px 12px 72px;
+      padding: 12px 12px 64px;
+      background: linear-gradient(180deg, #102B32 0%, #0b2026 100%);
       -webkit-overflow-scrolling: touch;
     }
 
+    #town-body.is-scene-mode {
+      padding: 0;
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+      background: var(--ink-cyan);
+    }
+
+    /* 青溪古镇实景视口（完整展示，墨青延展，热区与底图同一容器） */
+    .town-scene-wrap {
+      flex: 1;
+      min-height: 0;
+      display: flex;
+      flex-direction: column;
+      background: var(--ink-cyan);
+    }
+
+    .town-scene-viewport {
+      flex: 1;
+      min-height: 0;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 6px 4px;
+      background: var(--ink-cyan);
+    }
+
+    .town-scene-frame {
+      position: relative;
+      border-radius: 10px;
+      overflow: hidden;
+      box-shadow: 0 12px 32px rgba(4, 12, 16, 0.65), 0 0 0 1px rgba(201, 164, 92, 0.36);
+      background: var(--ink-cyan);
+    }
+
+    .town-scene-img {
+      width: 100%;
+      height: 100%;
+      display: block;
+      object-fit: contain;
+    }
+
+    .town-hotspot {
+      position: absolute;
+      margin: 0;
+      padding: 0;
+      background: transparent;
+      border: none;
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      transition: background 0.18s;
+      border-radius: 10px;
+    }
+
+    .town-hotspot:hover,
+    .town-hotspot:focus-visible {
+      background: rgba(243, 233, 210, 0.16);
+      outline: none;
+    }
+
+    .town-hotspot:active .town-plaque {
+      transform: scale(0.95);
+    }
+
+    .town-plaque {
+      position: relative;
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 4px 9px;
+      border-radius: 7px;
+      background: rgba(16, 43, 50, 0.88);
+      border: 1px solid var(--gold);
+      color: var(--xuan-text);
+      font-family: var(--font-serif);
+      font-size: clamp(11px, 2.9vw, 13px);
+      font-weight: 700;
+      letter-spacing: 0.5px;
+      box-shadow: 0 4px 12px rgba(6, 16, 20, 0.58);
+      white-space: nowrap;
+      transition: transform 0.14s, background 0.16s;
+    }
+
+    .town-hotspot.is-depart .town-plaque {
+      background: rgba(40, 124, 114, 0.92);
+      border-color: var(--xuan-text);
+    }
+
+    .zone-badge {
+      display: inline-grid;
+      place-items: center;
+      min-width: 16px;
+      height: 16px;
+      padding: 0 4px;
+      border-radius: 999px;
+      background: var(--vermilion);
+      color: #fff;
+      font-family: var(--font-sans);
+      font-size: 10px;
+      font-weight: 700;
+    }
+
+    .zone-hint {
+      font-family: var(--font-sans);
+      font-size: 10px;
+      padding: 1px 5px;
+      border-radius: 5px;
+      background: rgba(201, 164, 92, 0.22);
+      color: var(--gold);
+    }
+
+    .town-scene-dock {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 8px;
+      padding: 8px 12px max(14px, calc(env(safe-area-inset-bottom) + 10px));
+      background: linear-gradient(180deg, #0d242a, #091a1f);
+      border-top: 1px solid var(--border);
+    }
+
+    .town-dock-btn {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 5px;
+      padding: 9px 6px;
+      border-radius: 10px;
+      border: 1px solid rgba(201, 164, 92, 0.34);
+      background: rgba(22, 54, 62, 0.78);
+      color: var(--xuan-text);
+      font-family: var(--font-serif);
+      font-size: 12px;
+      cursor: pointer;
+    }
+
+    .town-dock-btn .gf-ico {
+      width: 15px;
+      height: 15px;
+      color: var(--gold);
+    }
+
+    .town-dock-btn em {
+      font-style: normal;
+      font-family: var(--font-sans);
+      font-size: 10px;
+      color: var(--sky-cyan);
+    }
+
     /* Town Inner Cards */
+    .pond-preview-banner {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 10px 12px;
+      border-radius: 12px;
+      background: linear-gradient(135deg, rgba(40, 124, 114, 0.24), rgba(16, 43, 50, 0.88));
+      border: 1px dashed rgba(201, 164, 92, 0.45);
+      margin-bottom: 12px;
+    }
+
     .npc-selector {
       display: grid;
       grid-template-columns: repeat(3, 1fr);
@@ -499,19 +962,32 @@
       gap: 2px;
       padding: 8px 4px;
       border-radius: 12px;
-      border: 1px solid rgba(255, 255, 255, 0.12);
-      background: rgba(255, 255, 255, 0.04);
+      border: 1px solid rgba(138, 191, 190, 0.18);
+      background: rgba(243, 233, 210, 0.04);
       color: var(--xuan-text);
       cursor: pointer;
     }
 
     .npc-pill.active {
       border-color: var(--gold);
-      background: rgba(231, 190, 99, 0.16);
+      background: rgba(201, 164, 92, 0.18);
     }
 
-    .npc-ava { font-size: 20px; }
-    .npc-pill-name { font-size: 13px; font-weight: 700; }
+    .npc-ava-fallback {
+      width: 34px;
+      height: 34px;
+      border-radius: 50%;
+      background: rgba(201, 164, 92, 0.2);
+      border: 1px solid var(--gold);
+      color: var(--xuan-text);
+      font-family: var(--font-serif);
+      font-size: 16px;
+      font-weight: 700;
+      display: grid;
+      place-items: center;
+    }
+
+    .npc-pill-name { font-size: 13px; font-weight: 700; font-family: var(--font-serif); }
     .npc-pill-tag { font-size: 10px; color: var(--gold); }
 
     .npc-portrait {
@@ -525,21 +1001,21 @@
       width: 38px;
       height: 38px;
       border-radius: 50%;
-      border: 1.5px solid rgba(231, 190, 99, 0.55);
+      border: 1.5px solid rgba(201, 164, 92, 0.55);
       box-shadow: 0 2px 8px rgba(0, 0, 0, 0.4);
       margin-bottom: 2px;
     }
 
     .npc-pill.active .npc-portrait.pill {
-      border-color: #ffe294;
-      box-shadow: 0 0 10px rgba(231, 190, 99, 0.45);
+      border-color: var(--xuan-text);
+      box-shadow: 0 0 10px rgba(201, 164, 92, 0.45);
     }
 
     .npc-portrait.sm {
       width: 34px;
       height: 34px;
       border-radius: 50%;
-      border: 1.5px solid rgba(231, 190, 99, 0.48);
+      border: 1.5px solid rgba(201, 164, 92, 0.48);
     }
 
     .npc-portrait.lg {
@@ -549,7 +1025,7 @@
     }
 
     .npc-card {
-      background: rgba(24, 39, 48, 0.85);
+      background: rgba(20, 50, 58, 0.86);
       border: 1px solid var(--border);
       border-radius: 14px;
       padding: 11px;
@@ -566,22 +1042,22 @@
       width: 68px;
       height: 68px;
       border-radius: 13px;
-      background: rgba(231, 190, 99, 0.14);
-      border: 1.5px solid rgba(231, 190, 99, 0.6);
+      background: rgba(201, 164, 92, 0.14);
+      border: 1.5px solid rgba(201, 164, 92, 0.6);
       box-shadow: 0 4px 14px rgba(0, 0, 0, 0.45);
       overflow: hidden;
       display: grid;
       place-items: center;
-      font-size: 28px;
       flex-shrink: 0;
     }
 
     .npc-meta { flex: 1; min-width: 0; }
-    .npc-title-row { display: flex; align-items: center; gap: 6px; font-size: 15px; }
+    .npc-title-row { display: flex; align-items: center; gap: 6px; font-size: 15px; font-family: var(--font-serif); }
     .shop-badge {
+      font-family: var(--font-sans);
       font-size: 11px;
       color: var(--gold);
-      background: rgba(231, 190, 99, 0.15);
+      background: rgba(201, 164, 92, 0.15);
       padding: 1px 7px;
       border-radius: 999px;
     }
@@ -591,13 +1067,13 @@
       display: flex;
       justify-content: space-between;
       font-size: 11px;
-      color: #cfe4dc;
+      color: var(--moon-silver);
       margin-top: 5px;
     }
 
     .aff-bar {
       height: 6px;
-      background: rgba(255, 255, 255, 0.12);
+      background: rgba(243, 233, 210, 0.12);
       border-radius: 4px;
       margin-top: 3px;
       overflow: hidden;
@@ -612,10 +1088,11 @@
       margin-top: 9px;
       padding: 8px 10px;
       border-radius: 10px;
-      background: rgba(10, 19, 25, 0.72);
+      background: rgba(10, 26, 31, 0.72);
+      border-left: 2px solid var(--gold);
       font-size: 12px;
       line-height: 1.55;
-      color: #ede6d5;
+      color: var(--xuan-text);
     }
 
     .npc-actions {
@@ -628,19 +1105,20 @@
     .btn-soft {
       padding: 8px 6px;
       border-radius: 10px;
-      border: 1px solid rgba(255, 255, 255, 0.16);
-      background: rgba(255, 255, 255, 0.08);
+      border: 1px solid rgba(201, 164, 92, 0.3);
+      background: rgba(243, 233, 210, 0.08);
       color: var(--xuan-text);
       font-size: 12px;
       font-weight: 600;
       cursor: pointer;
+      justify-content: center;
     }
 
     .gift-box {
       margin-top: 9px;
       padding: 8px;
       border-radius: 10px;
-      background: rgba(12, 22, 29, 0.85);
+      background: rgba(10, 26, 31, 0.85);
       border: 1px dashed var(--border);
       font-size: 12px;
     }
@@ -650,23 +1128,25 @@
     .gift-chip {
       padding: 5px 8px;
       border-radius: 8px;
-      border: 1px solid rgba(255, 255, 255, 0.18);
-      background: rgba(255, 255, 255, 0.07);
+      border: 1px solid rgba(138, 191, 190, 0.25);
+      background: rgba(243, 233, 210, 0.07);
       color: var(--xuan-text);
       font-size: 11px;
       cursor: pointer;
     }
     .gift-chip.loved {
-      border-color: #f28d77;
+      border-color: var(--vermilion);
       color: #ffd5c7;
-      background: rgba(217, 84, 67, 0.22);
+      background: rgba(182, 61, 49, 0.26);
     }
 
     .shop-section-title {
-      font-size: 13px;
+      font-family: var(--font-serif);
+      font-size: 14px;
       font-weight: 700;
       color: var(--gold);
       margin-bottom: 8px;
+      letter-spacing: 0.5px;
     }
 
     .shop-list, .fish-list, .codex-grid {
@@ -676,15 +1156,15 @@
     }
 
     .shop-card, .fish-row, .codex-card, .map-card {
-      background: rgba(20, 34, 43, 0.86);
-      border: 1px solid rgba(255, 255, 255, 0.1);
+      background: rgba(18, 46, 54, 0.88);
+      border: 1px solid rgba(138, 191, 190, 0.16);
       border-radius: 12px;
       padding: 10px;
     }
 
     .shop-card.highlight-card, .map-card.current {
       border-color: var(--gold);
-      background: rgba(45, 42, 30, 0.55);
+      background: rgba(54, 48, 30, 0.52);
     }
 
     .shop-card-top {
@@ -694,22 +1174,23 @@
       gap: 10px;
     }
 
-    .shop-item-name { font-size: 13px; font-weight: 700; color: #fff7e6; }
+    .shop-item-name { font-size: 13px; font-weight: 700; color: var(--xuan-text); }
     .shop-item-desc { font-size: 11px; color: var(--muted); margin-top: 3px; line-height: 1.45; }
-    .sub-tag { font-weight: 500; color: var(--jade); font-size: 11px; }
+    .sub-tag { font-weight: 500; color: var(--sky-cyan); font-size: 11px; }
     .owned-tag {
       font-size: 10px;
       padding: 1px 6px;
       border-radius: 999px;
-      background: rgba(88, 201, 185, 0.18);
-      color: var(--jade);
+      background: rgba(40, 124, 114, 0.28);
+      color: var(--sky-cyan);
       margin-left: 4px;
+      flex-shrink: 0;
     }
 
     .skin-card {
-      background: rgba(16, 28, 36, 0.78);
+      background: rgba(14, 36, 43, 0.82);
       border-style: dashed;
-      border-color: rgba(231, 190, 99, 0.34);
+      border-color: rgba(201, 164, 92, 0.36);
     }
 
     .skin-chip-row {
@@ -721,8 +1202,8 @@
     .skin-chip {
       padding: 5px 9px;
       border-radius: 999px;
-      border: 1px solid rgba(255, 255, 255, 0.16);
-      background: rgba(255, 255, 255, 0.06);
+      border: 1px solid rgba(138, 191, 190, 0.22);
+      background: rgba(243, 233, 210, 0.06);
       color: var(--xuan-text);
       font-size: 11px;
       font-weight: 600;
@@ -731,7 +1212,7 @@
 
     .skin-chip.active {
       border-color: var(--gold);
-      background: rgba(231, 190, 99, 0.22);
+      background: rgba(201, 164, 92, 0.22);
       color: #fff6dc;
     }
 
@@ -739,9 +1220,9 @@
       flex-shrink: 0;
       padding: 8px 12px;
       border-radius: 10px;
-      border: 1px solid #f0cf85;
-      background: linear-gradient(180deg, #b88332, #855a1c);
-      color: #fffaf0;
+      border: 1px solid var(--gold);
+      background: linear-gradient(180deg, #b5863a, #7d581f);
+      color: var(--xuan-text);
       font-size: 12px;
       font-weight: 700;
       cursor: pointer;
@@ -784,7 +1265,7 @@
       object-fit: contain;
       flex-shrink: 0;
       border-radius: 6px;
-      background: rgba(8, 17, 23, 0.55);
+      background: rgba(10, 26, 31, 0.6);
     }
 
     .fish-row-name { font-size: 13px; font-weight: 700; }
@@ -804,8 +1285,8 @@
     .btn-mini {
       padding: 6px 9px;
       border-radius: 8px;
-      border: 1px solid rgba(255, 255, 255, 0.18);
-      background: rgba(255, 255, 255, 0.08);
+      border: 1px solid rgba(138, 191, 190, 0.25);
+      background: rgba(243, 233, 210, 0.08);
       color: var(--xuan-text);
       font-size: 11px;
       cursor: pointer;
@@ -813,13 +1294,13 @@
 
     .btn-mini.gold {
       border-color: var(--gold);
-      color: #ffe39e;
-      background: rgba(231, 190, 99, 0.16);
+      color: var(--xuan-text);
+      background: rgba(201, 164, 92, 0.2);
     }
 
     .btn-mini.danger {
-      border-color: #e05a4f;
-      color: #ffaaa3;
+      border-color: var(--vermilion);
+      color: #f4a49c;
     }
 
     .empty-tip {
@@ -827,14 +1308,14 @@
       padding: 16px;
       font-size: 12px;
       color: var(--muted);
-      background: rgba(255, 255, 255, 0.03);
+      background: rgba(243, 233, 210, 0.03);
       border-radius: 10px;
     }
 
     /* Quests & Angler Rank */
     .rank-card {
-      background: linear-gradient(135deg, rgba(46, 39, 25, 0.82), rgba(20, 34, 42, 0.92));
-      border: 1px solid rgba(231, 190, 99, 0.5);
+      background: linear-gradient(135deg, rgba(54, 46, 28, 0.84), rgba(16, 43, 50, 0.94));
+      border: 1px solid rgba(201, 164, 92, 0.52);
       border-radius: 14px;
       padding: 11px 12px;
       margin-bottom: 12px;
@@ -848,9 +1329,10 @@
     }
 
     .rank-title {
-      font-size: 14px;
+      font-family: var(--font-serif);
+      font-size: 15px;
       font-weight: 700;
-      color: #ffe6a3;
+      color: var(--gold);
     }
 
     .rank-sub {
@@ -872,30 +1354,26 @@
       gap: 4px 8px;
       margin-top: 8px;
       padding-top: 7px;
-      border-top: 1px solid rgba(255, 255, 255, 0.08);
+      border-top: 1px solid rgba(243, 233, 210, 0.1);
       font-size: 11px;
-      color: #c8ded6;
+      color: var(--moon-silver);
     }
 
-    .rank-perks strong {
-      color: var(--jade);
-    }
+    .rank-perks strong { color: var(--sky-cyan); }
 
     .quest-card {
-      background: rgba(20, 34, 43, 0.88);
-      border: 1px solid rgba(255, 255, 255, 0.1);
+      background: rgba(18, 46, 54, 0.9);
+      border: 1px solid rgba(138, 191, 190, 0.16);
       border-radius: 12px;
       padding: 10px;
     }
 
     .quest-card.ready {
       border-color: var(--gold);
-      background: rgba(52, 44, 27, 0.65);
+      background: rgba(54, 46, 28, 0.65);
     }
 
-    .quest-card.done {
-      opacity: 0.58;
-    }
+    .quest-card.done { opacity: 0.58; }
 
     .quest-top {
       display: flex;
@@ -911,16 +1389,13 @@
       min-width: 0;
     }
 
-    .quest-ava {
-      font-size: 22px;
-      flex-shrink: 0;
-    }
+    .quest-ava { flex-shrink: 0; }
 
     .quest-prog-tag {
       font-size: 11px;
       font-weight: 700;
-      color: var(--jade);
-      background: rgba(88, 201, 185, 0.14);
+      color: var(--sky-cyan);
+      background: rgba(40, 124, 114, 0.24);
       padding: 4px 8px;
       border-radius: 8px;
       flex-shrink: 0;
@@ -931,14 +1406,14 @@
       color: var(--muted);
       padding: 4px 8px;
       border-radius: 8px;
-      background: rgba(255, 255, 255, 0.06);
+      background: rgba(243, 233, 210, 0.06);
       flex-shrink: 0;
     }
 
     .quest-bar {
       height: 5px;
       border-radius: 4px;
-      background: rgba(255, 255, 255, 0.1);
+      background: rgba(243, 233, 210, 0.1);
       overflow: hidden;
       margin-top: 8px;
     }
@@ -956,18 +1431,23 @@
     }
 
     .rew-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 3px;
       font-size: 10px;
       padding: 2px 7px;
       border-radius: 999px;
-      background: rgba(255, 255, 255, 0.07);
-      color: #dbe8e2;
+      background: rgba(243, 233, 210, 0.07);
+      color: var(--xuan-text);
     }
 
-    .rew-chip.gold { color: #ffe39e; background: rgba(231, 190, 99, 0.15); }
-    .rew-chip.bait { color: #9cf0e2; background: rgba(88, 201, 185, 0.15); }
-    .rew-chip.aff { color: #ffb9ab; background: rgba(217, 84, 67, 0.16); }
-    .rew-chip.xp { color: #e2ceff; background: rgba(168, 134, 240, 0.16); }
+    .rew-chip .gf-ico { width: 11px; height: 11px; }
+    .rew-chip.gold { color: #f6dc9c; background: rgba(201, 164, 92, 0.16); }
+    .rew-chip.bait { color: var(--sky-cyan); background: rgba(40, 124, 114, 0.22); }
+    .rew-chip.aff { color: #f6b5ac; background: rgba(182, 61, 49, 0.22); }
+    .rew-chip.xp { color: #dcd0f5; background: rgba(118, 100, 157, 0.28); }
 
+    /* Codex */
     .codex-filter-bar {
       display: flex;
       gap: 5px;
@@ -982,8 +1462,8 @@
       flex-shrink: 0;
       padding: 4px 10px;
       border-radius: 999px;
-      border: 1px solid rgba(255, 255, 255, 0.14);
-      background: rgba(255, 255, 255, 0.05);
+      border: 1px solid rgba(138, 191, 190, 0.22);
+      background: rgba(243, 233, 210, 0.05);
       color: var(--muted);
       font-size: 11px;
       font-weight: 600;
@@ -992,11 +1472,11 @@
 
     .codex-filter.active {
       border-color: var(--gold);
-      background: rgba(231, 190, 99, 0.18);
-      color: #fff6dc;
+      background: rgba(201, 164, 92, 0.2);
+      color: var(--xuan-text);
     }
 
-    .codex-card.locked { opacity: 0.65; }
+    .codex-card.locked { opacity: 0.68; }
     .codex-row { display: flex; align-items: center; gap: 10px; }
     .codex-img {
       width: 78px;
@@ -1004,30 +1484,19 @@
       object-fit: contain;
       flex-shrink: 0;
       border-radius: 8px;
-      background: rgba(9, 18, 25, 0.65);
-      border: 1px solid rgba(255, 255, 255, 0.08);
+      background: rgba(10, 26, 31, 0.72);
+      border: 1px solid rgba(201, 164, 92, 0.16);
     }
     .codex-img.silhouette {
       filter: brightness(0.12) contrast(1.4);
       opacity: 0.65;
     }
     .codex-info { flex: 1; min-width: 0; }
-    .codex-top { display: flex; align-items: center; gap: 4px; font-size: 14px; }
-    .codex-sub { font-size: 11px; color: var(--jade); margin-top: 4px; }
-    .codex-lore { font-size: 11px; color: var(--muted); margin-top: 6px; line-height: 1.45; }
+    .codex-top { display: flex; align-items: center; gap: 4px; font-size: 14px; font-family: var(--font-serif); }
+    .codex-sub { font-size: 11px; color: var(--sky-cyan); margin-top: 4px; }
+    .codex-lore { font-size: 11px; color: var(--muted); margin-top: 6px; line-height: 1.48; }
 
-    .map-card.soon { opacity: 0.6; }
-    .map-status {
-      font-size: 11px;
-      padding: 4px 8px;
-      border-radius: 8px;
-      flex-shrink: 0;
-    }
-    .map-status.current { background: rgba(88, 201, 185, 0.2); color: var(--jade); }
-    .map-status.locked { background: rgba(231, 190, 99, 0.15); color: var(--gold); }
-    .map-status.soon { background: rgba(255, 255, 255, 0.08); color: var(--muted); }
-
-    /* Visual Sea Chart Map (山海舆图) */
+    /* Visual Sea Chart Map */
     .map-top-bar {
       display: flex;
       align-items: center;
@@ -1053,23 +1522,19 @@
       vertical-align: middle;
     }
 
-    .leg-dot.open { background: var(--gold); box-shadow: 0 0 6px rgba(231, 190, 99, 0.7); }
-    .leg-dot.fog { background: #0c141c; border: 1px solid rgba(180, 200, 208, 0.45); }
+    .leg-dot.open { background: var(--gold); box-shadow: 0 0 6px rgba(201, 164, 92, 0.7); }
+    .leg-dot.fog { background: #0c1b20; border: 1px solid rgba(138, 191, 190, 0.45); }
 
     .sea-chart-frame {
       border-radius: 14px;
-      border: 1.5px solid rgba(231, 190, 99, 0.42);
+      border: 1.5px solid rgba(201, 164, 92, 0.45);
       overflow: hidden;
       box-shadow: inset 0 0 24px rgba(0, 0, 0, 0.65), 0 8px 22px rgba(0, 0, 0, 0.45);
-      background: #080c16;
+      background: #081218;
       margin-bottom: 10px;
     }
 
-    .sea-chart-svg {
-      display: block;
-      width: 100%;
-      height: auto;
-    }
+    .sea-chart-svg { display: block; width: 100%; height: auto; }
 
     @keyframes pulseRing {
       0% { opacity: 0.9; }
@@ -1077,20 +1542,18 @@
       100% { opacity: 0.9; }
     }
 
-    .map-pulse-ring {
-      animation: pulseRing 2.1s ease-in-out infinite;
-    }
+    .map-pulse-ring { animation: pulseRing 2.1s ease-in-out infinite; }
 
     .map-detail-card {
-      background: rgba(18, 31, 40, 0.92);
+      background: rgba(16, 43, 50, 0.94);
       border: 1px solid var(--border);
       border-radius: 13px;
       padding: 11px;
     }
 
     .map-detail-card.shadowed {
-      background: linear-gradient(180deg, rgba(11, 18, 26, 0.96), rgba(7, 11, 17, 0.98));
-      border-color: rgba(160, 182, 190, 0.26);
+      background: linear-gradient(180deg, rgba(12, 27, 33, 0.96), rgba(8, 17, 22, 0.98));
+      border-color: rgba(138, 191, 190, 0.24);
     }
 
     .map-detail-head {
@@ -1099,6 +1562,15 @@
       justify-content: space-between;
       gap: 8px;
     }
+
+    .map-status {
+      font-size: 11px;
+      padding: 4px 8px;
+      border-radius: 8px;
+      flex-shrink: 0;
+    }
+    .map-status.current { background: rgba(40, 124, 114, 0.26); color: var(--sky-cyan); }
+    .map-status.locked { background: rgba(201, 164, 92, 0.16); color: var(--gold); }
 
     .map-detail-meta {
       display: flex;
@@ -1119,17 +1591,17 @@
       padding: 10px;
     }
 
-    /* M1 Debug Tuning & Save Manager Modals */
+    /* Modals */
     #debug-panel, #save-panel {
       position: absolute;
       left: 12px;
       right: 12px;
-      bottom: 118px;
+      bottom: 116px;
       max-height: 78%;
       overflow-y: auto;
-      background: rgba(11, 20, 27, 0.97);
+      background: rgba(12, 32, 38, 0.98);
       border: 1.5px solid var(--gold);
-      border-radius: 16px;
+      border-radius: 14px;
       padding: 13px;
       z-index: 48;
       box-shadow: 0 14px 36px rgba(0, 0, 0, 0.72);
@@ -1142,8 +1614,8 @@
       gap: 8px;
       padding: 9px 10px;
       border-radius: 10px;
-      background: rgba(46, 118, 108, 0.22);
-      border: 1px solid rgba(88, 201, 185, 0.35);
+      background: rgba(40, 124, 114, 0.24);
+      border: 1px solid rgba(138, 191, 190, 0.36);
       margin-bottom: 10px;
     }
 
@@ -1155,15 +1627,15 @@
     }
 
     .save-slot {
-      background: rgba(20, 34, 43, 0.88);
-      border: 1px solid rgba(255, 255, 255, 0.12);
+      background: rgba(18, 46, 54, 0.88);
+      border: 1px solid rgba(138, 191, 190, 0.16);
       border-radius: 11px;
       padding: 9px 10px;
     }
 
     .save-slot.active {
       border-color: var(--gold);
-      background: rgba(48, 42, 28, 0.55);
+      background: rgba(54, 46, 28, 0.56);
     }
 
     .save-slot-top {
@@ -1173,53 +1645,19 @@
       font-size: 12px;
     }
 
-    .save-time {
-      font-size: 10px;
-      color: var(--muted);
-    }
-
-    .save-slot-meta {
-      font-size: 11px;
-      color: #c2ddd5;
-      margin-top: 4px;
-    }
-
-    .save-slot-btns {
-      display: flex;
-      gap: 6px;
-      margin-top: 7px;
-    }
-
-    .save-io-row {
-      display: grid;
-      grid-template-columns: 1fr 1fr;
-      gap: 8px;
-    }
-
-    .file-label {
-      display: inline-flex;
-      align-items: center;
-      justify-content: center;
-      text-align: center;
-    }
-
-    #btn-town-save {
-      padding: 7px 9px;
-      border-radius: 10px;
-      border: 1px solid rgba(231, 190, 99, 0.45);
-      background: rgba(255, 255, 255, 0.08);
-      color: #ffe7ac;
-      font-size: 12px;
-      font-weight: 600;
-      cursor: pointer;
-    }
+    .save-time { font-size: 10px; color: var(--muted); }
+    .save-slot-meta { font-size: 11px; color: var(--moon-silver); margin-top: 4px; }
+    .save-slot-btns { display: flex; gap: 6px; margin-top: 7px; }
+    .save-io-row { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+    .file-label { display: inline-flex; align-items: center; justify-content: center; text-align: center; }
 
     .dbg-head {
       display: flex;
       justify-content: space-between;
       align-items: center;
       margin-bottom: 8px;
-      font-size: 13px;
+      font-family: var(--font-serif);
+      font-size: 14px;
       font-weight: 700;
       color: var(--gold);
     }
@@ -1229,20 +1667,438 @@
       flex-direction: column;
       gap: 2px;
       font-size: 11px;
-      color: #d3e5df;
+      color: var(--moon-silver);
       margin-bottom: 7px;
     }
 
-    .dbg-row input[type="range"] {
-      width: 100%;
-      accent-color: var(--gold);
+    .dbg-row input[type="range"] { width: 100%; accent-color: var(--gold); }
+    .dbg-actions { display: flex; gap: 6px; margin-top: 8px; flex-wrap: wrap; }
+
+    /* 鱼获结算「收入别院」与快速跳过动作条（位于博物志宣纸卡正下方） */
+    #catch-result-actions {
+      position: absolute;
+      left: 50%;
+      top: 59.5%;
+      transform: translateX(-50%);
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      z-index: 26;
+      pointer-events: auto;
     }
 
-    .dbg-actions {
+    .catch-act-btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 9px 15px;
+      border-radius: 10px;
+      border: 1.5px solid var(--gold);
+      background: linear-gradient(180deg, rgba(22, 56, 64, 0.96), rgba(12, 33, 39, 0.98));
+      color: var(--xuan-text);
+      font-family: var(--font-serif);
+      font-size: 13px;
+      font-weight: 700;
+      letter-spacing: 0.5px;
+      cursor: pointer;
+      white-space: nowrap;
+      box-shadow: 0 8px 20px rgba(6, 16, 20, 0.58);
+    }
+
+    .catch-act-btn.primary {
+      background: linear-gradient(180deg, #2e8d82, #1e5f58);
+      border-color: var(--xuan-text);
+    }
+
+    .catch-act-btn:disabled {
+      opacity: 0.58;
+      cursor: default;
+    }
+
+    .catch-act-btn:active:not(:disabled) {
+      transform: scale(0.96);
+    }
+
+    /* ==================== 包 C1「青溪别院」私人活水鱼池 ==================== */
+    #pond-overlay {
+      position: absolute;
+      inset: 0;
+      background: var(--ink-cyan);
       display: flex;
+      flex-direction: column;
+      z-index: 34;
+      overflow: hidden;
+    }
+
+    #pond-viewport {
+      position: relative;
+      flex: 1;
+      min-height: 0;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background: var(--ink-cyan);
+    }
+
+    #pond-frame {
+      position: relative;
+      overflow: hidden;
+      background: var(--ink-cyan);
+      box-shadow: 0 10px 32px rgba(4, 12, 16, 0.65);
+    }
+
+    #pond-canvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+      touch-action: none;
+      cursor: pointer;
+    }
+
+    .pond-top-bar {
+      position: absolute;
+      top: 10px;
+      left: 10px;
+      right: 10px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      z-index: 12;
+      pointer-events: none;
+      transition: opacity 0.25s ease;
+    }
+
+    .pond-top-bar > * {
+      pointer-events: auto;
+    }
+
+    .pond-pill {
+      display: inline-flex;
+      align-items: center;
       gap: 6px;
-      margin-top: 8px;
+      padding: 6px 11px;
+      border-radius: 10px;
+      border: 1px solid var(--border);
+      background: rgba(16, 43, 50, 0.82);
+      backdrop-filter: blur(6px);
+      color: var(--xuan-text);
+      font-family: var(--font-serif);
+      font-size: 13px;
+      font-weight: 700;
+      cursor: pointer;
+      box-shadow: 0 4px 12px rgba(4, 12, 16, 0.42);
+    }
+
+    .pond-pill-static {
+      cursor: default;
+      font-size: 12px;
+      font-family: var(--font-sans);
+    }
+
+    .pond-pill-static strong {
+      font-family: var(--font-serif);
+      color: var(--gold);
+      font-size: 14px;
+    }
+
+    .pond-pill-right {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    #pond-weather-badge .gf-ico {
+      width: 13px;
+      height: 13px;
+      color: var(--gold);
+    }
+
+    #pond-empty-hint {
+      position: absolute;
+      left: 50%;
+      top: 52%;
+      transform: translate(-50%, -50%);
+      padding: 10px 16px;
+      border-radius: 12px;
+      background: rgba(16, 43, 50, 0.82);
+      border: 1px solid rgba(201, 164, 92, 0.46);
+      color: var(--xuan-text);
+      font-family: var(--font-serif);
+      font-size: 13px;
+      text-align: center;
+      line-height: 1.6;
+      pointer-events: none;
+      max-width: 82%;
+      z-index: 10;
+    }
+
+    .pond-bottom-bar {
+      position: absolute;
+      left: 10px;
+      right: 10px;
+      bottom: max(14px, calc(env(safe-area-inset-bottom) + 10px));
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 8px;
+      z-index: 12;
+      transition: opacity 0.25s ease;
+    }
+
+    .pond-dock-btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 5px;
+      padding: 10px 6px;
+      border-radius: 11px;
+      border: 1px solid rgba(201, 164, 92, 0.48);
+      background: rgba(16, 43, 50, 0.88);
+      backdrop-filter: blur(6px);
+      color: var(--xuan-text);
+      font-family: var(--font-serif);
+      font-size: 13px;
+      font-weight: 700;
+      cursor: pointer;
+      box-shadow: 0 6px 16px rgba(4, 12, 16, 0.5);
+    }
+
+    .pond-dock-btn .gf-ico {
+      width: 15px;
+      height: 15px;
+      color: var(--gold);
+    }
+
+    /* 静观模式：隐藏全部界面元素，仅保留纯粹庭院水景与游鱼 */
+    #pond-overlay.is-zen .pond-top-bar,
+    #pond-overlay.is-zen .pond-bottom-bar,
+    #pond-overlay.is-zen #pond-empty-hint,
+    #pond-overlay.is-zen #pond-fish-card,
+    #pond-overlay.is-zen #pond-drawer {
+      display: none !important;
+    }
+
+    /* 点鱼详情卡 */
+    #pond-fish-card {
+      position: absolute;
+      left: 12px;
+      right: 12px;
+      bottom: max(70px, calc(env(safe-area-inset-bottom) + 64px));
+      background: rgba(16, 43, 50, 0.95);
+      border: 1.5px solid var(--gold);
+      border-radius: 14px;
+      padding: 11px 12px;
+      z-index: 15;
+      box-shadow: 0 12px 28px rgba(4, 12, 16, 0.72);
+    }
+
+    .pond-card-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    .pond-card-left {
+      display: flex;
+      align-items: center;
+      gap: 9px;
+      min-width: 0;
+    }
+
+    .pond-card-name {
+      display: flex;
+      align-items: center;
       flex-wrap: wrap;
+      gap: 4px;
+      font-family: var(--font-serif);
+      font-size: 15px;
+      color: var(--xuan-text);
+    }
+
+    .pond-card-sub {
+      font-size: 11px;
+      color: var(--muted);
+      margin-top: 2px;
+    }
+
+    .pond-card-meta {
+      display: grid;
+      grid-template-columns: repeat(2, 1fr);
+      gap: 5px 8px;
+      margin-top: 9px;
+      padding-top: 8px;
+      border-top: 1px solid rgba(243, 233, 210, 0.12);
+      font-size: 11px;
+      color: var(--sky-cyan);
+    }
+
+    .pond-card-meta strong {
+      color: var(--xuan-text);
+    }
+
+    .pond-card-actions {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 8px;
+      margin-top: 9px;
+    }
+
+    .pond-rename-row {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      margin-top: 9px;
+    }
+
+    #inp-pond-rename {
+      flex: 1;
+      min-width: 0;
+      padding: 6px 9px;
+      border-radius: 8px;
+      border: 1px solid var(--gold);
+      background: rgba(9, 24, 29, 0.9);
+      color: var(--xuan-text);
+      font-size: 12px;
+      outline: none;
+      user-select: text;
+    }
+
+    /* 放养管理抽屉 */
+    #pond-drawer {
+      position: absolute;
+      left: 10px;
+      right: 10px;
+      bottom: max(12px, calc(env(safe-area-inset-bottom) + 8px));
+      max-height: 76%;
+      display: flex;
+      flex-direction: column;
+      background: rgba(12, 33, 39, 0.97);
+      border: 1.5px solid var(--gold);
+      border-radius: 14px;
+      padding: 12px;
+      z-index: 20;
+      box-shadow: 0 16px 40px rgba(0, 0, 0, 0.78);
+    }
+
+    #pond-drawer-body {
+      flex: 1;
+      overflow-y: auto;
+      padding-right: 2px;
+      -webkit-overflow-scrolling: touch;
+    }
+
+    .pond-tier-card,
+    .pond-decor-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 9px 10px;
+      border-radius: 11px;
+      background: rgba(18, 46, 54, 0.9);
+      border: 1px solid rgba(201, 164, 92, 0.28);
+      margin-bottom: 10px;
+    }
+
+    .pond-decor-row {
+      margin-bottom: 0;
+    }
+
+    .pond-decor-row.locked {
+      opacity: 0.72;
+      border-style: dashed;
+    }
+
+    /* ==================== 包 C2 万鱼异变 · 山海异珍录样式 ==================== */
+    .flip-x {
+      transform: scaleX(-1);
+    }
+
+    .variant-tag {
+      display: inline-block;
+      font-family: var(--font-sans);
+      font-size: 10px;
+      padding: 1px 6px;
+      border-radius: 6px;
+      margin-right: 4px;
+      font-weight: 700;
+      border: 1px solid rgba(243, 233, 210, 0.25);
+    }
+
+    .pond-coll-tag {
+      margin-left: auto;
+      font-family: var(--font-sans);
+      font-size: 10px;
+      padding: 1px 6px;
+      border-radius: 999px;
+      background: rgba(40, 124, 114, 0.34);
+      border: 1px solid rgba(138, 191, 190, 0.55);
+      color: #dcf7f1;
+      flex-shrink: 0;
+    }
+
+    .fish-row.is-variant-row {
+      border-color: rgba(201, 164, 92, 0.42);
+      background: linear-gradient(135deg, rgba(24, 56, 62, 0.94), rgba(40, 44, 34, 0.72));
+    }
+
+    .btn-mini.prot-on {
+      border-color: rgba(138, 191, 190, 0.65);
+      color: var(--sky-cyan);
+      background: rgba(40, 124, 114, 0.28);
+    }
+
+    .codex-subtabs {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 7px;
+      margin-bottom: 10px;
+    }
+
+    .codex-subtab {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      padding: 8px 6px;
+      border-radius: 10px;
+      border: 1px solid rgba(138, 191, 190, 0.24);
+      background: rgba(243, 233, 210, 0.05);
+      color: var(--muted);
+      font-family: var(--font-serif);
+      font-size: 13px;
+      font-weight: 700;
+      cursor: pointer;
+    }
+
+    .codex-subtab em {
+      font-style: normal;
+      font-family: var(--font-sans);
+      font-size: 11px;
+      color: var(--sky-cyan);
+    }
+
+    .codex-subtab.active {
+      border-color: var(--gold);
+      background: rgba(201, 164, 92, 0.2);
+      color: var(--xuan-text);
+    }
+
+    .codex-subtab.active em {
+      color: var(--gold);
+    }
+
+    .variant-summary-bar {
+      padding: 9px 11px;
+      border-radius: 11px;
+      background: linear-gradient(135deg, rgba(52, 42, 26, 0.72), rgba(16, 43, 50, 0.92));
+      border: 1px solid rgba(201, 164, 92, 0.38);
+      margin-bottom: 8px;
+    }
+
+    .codex-card.variant-card {
+      border-color: rgba(201, 164, 92, 0.38);
     }
   </style>
 </head>
@@ -1250,38 +2106,54 @@
   <div id="stage-wrap">
     <canvas id="game-canvas" width="720" height="1280"></canvas>
 
-    <!-- Top-Left HUD (top-right capsule safe area reserved) -->
+    <!-- Top-Left HUD -->
     <div id="top-hud">
       <div class="hud-pill">
         <span class="hud-water" id="hud-water">青溪古渡</span>
         <span>·</span>
         <span class="hud-gold" id="hud-gold">60 文</span>
         <span>·</span>
-        <span class="hud-bag" id="hud-bag">0/6</span>
+        <span class="hud-bag" id="hud-bag">鱼护 0/6</span>
       </div>
       <div class="dura-wrap">
-        <span id="hud-dura-text">线 100/100</span>
+        <span id="hud-dura-text">耐久 100/100</span>
         <div class="dura-bar"><div id="hud-dura-fill"></div></div>
-        <button class="hud-weather-btn" id="hud-weather" title="查看今日天色生态">☀️晴昼</button>
+        <button class="hud-weather-btn" id="hud-weather" title="查看今日天色生态"></button>
       </div>
     </div>
 
-    <!-- Side tools below top-right safe zone -->
+    <!-- Side tools (hand-drawn SVG icons) -->
     <div id="side-tools">
-      <button class="icon-btn" id="btn-mute" title="音效开关">🔊</button>
-      <button class="icon-btn" id="btn-save" title="存档管理">💾</button>
-      <button class="icon-btn" id="btn-debug" title="手感调参">⚙️</button>
+      <button class="icon-btn" id="btn-mute" title="铜铃静音开关" aria-label="音效开关"></button>
+      <button class="icon-btn" id="btn-save" title="存档典籍" aria-label="存档管理"></button>
+      <button class="icon-btn" id="btn-debug" title="手感调参" aria-label="手感调参"></button>
     </div>
 
     <!-- Toast -->
     <div id="toast-banner"></div>
 
-    <!-- Bottom One-Hand Dock -->
+    <!-- Catch Result Quick Actions: 收入别院 / 再抛一竿 -->
+    <div id="catch-result-actions" class="hidden">
+      <button class="catch-act-btn primary" id="btn-catch-to-pond"></button>
+      <button class="catch-act-btn" id="btn-catch-skip">再抛一竿</button>
+    </div>
+
+    <!-- Bottom One-Hand Dock with Circular Reel & Outer Tension Ring -->
     <div id="bottom-dock">
       <div id="bait-strip"></div>
       <div class="action-row">
         <button class="btn-sub" id="btn-sub-left">山海鱼谱</button>
-        <button id="btn-primary">抛竿入水</button>
+        <div class="reel-btn-wrap" id="reel-btn-wrap">
+          <svg class="tension-ring-svg" viewBox="0 0 112 112" aria-hidden="true">
+            <circle class="tension-ring-bg" cx="56" cy="56" r="50" />
+            <circle class="tension-ring-fill" id="tension-ring-fill" cx="56" cy="56" r="50" />
+          </svg>
+          <span id="tension-ring-label">张力 0%</span>
+          <button id="btn-primary">
+            <span class="reel-spokes" aria-hidden="true"></span>
+            <span id="btn-primary-text">抛竿入水</span>
+          </button>
+        </div>
         <button class="btn-sub town-btn" id="btn-town">
           回青溪镇
           <span class="badge-dot hidden" id="btn-town-badge"></span>
@@ -1289,38 +2161,49 @@
       </div>
     </div>
 
-    <!-- Start Overlay -->
+    <!-- Dynamic Start Overlay (jade-dawn.webp + lantern breath + kun eye + water transition) -->
     <div id="start-overlay">
-      <div class="title-seal">国风奇幻 · 山海垂钓</div>
-      <h1 class="game-title">沧澜垂钓</h1>
-      <p class="game-sub">
-        一指抛竿控深诱灵鱼，按住收线、红光松手泄力。<br />
-        回青溪古镇与居民闲聊赠鱼赚折扣，换船换竿，一路直指太古神兽！
-      </p>
-      <button id="start">提竿出航</button>
+      <canvas id="start-canvas"></canvas>
+      <div class="start-title-wrap" id="start-title-wrap">
+        <div class="start-title-row">
+          <h1 class="game-title">沧澜垂钓</h1>
+          <span class="title-seal-stamp" aria-hidden="true">山<br />海</span>
+        </div>
+        <p class="game-tagline">一竿入碧水 · 万象藏山海</p>
+      </div>
+      <div class="start-action-wrap" id="start-action-wrap">
+        <button id="start">提竿出航</button>
+        <div class="start-sub-links">
+          <button class="start-link-btn" id="btn-start-codex">山海鱼谱</button>
+          <button class="start-link-btn" id="btn-start-save">典籍存档</button>
+        </div>
+      </div>
     </div>
 
-    <!-- Qingxi Town Hub Overlay -->
+    <!-- Qingxi Town Hub Overlay (defaults to interactive qingxi-town.webp scene) -->
     <div id="town-overlay" class="hidden">
       <div class="town-header">
-        <div>
-          <div class="town-title">🏮 青溪古镇</div>
-          <div class="town-sub" id="town-summary">背包 0/6 · 存储箱 0/10</div>
+        <div class="town-head-left">
+          <button id="btn-town-back" class="hidden" title="返回青溪古镇全景"></button>
+          <div>
+            <div class="town-title inline-ico" id="town-header-title"></div>
+            <div class="town-sub" id="town-summary">鱼护 0/6 · 存箱 0/10</div>
+          </div>
         </div>
         <div class="town-gold-box">
           <span id="town-gold">60 文</span>
-          <button id="btn-town-save" title="存档与备份">💾</button>
+          <button id="btn-town-save" title="典籍存档与备份" aria-label="存档"></button>
           <button id="btn-sail-out">再次出航</button>
         </div>
       </div>
 
-      <div class="town-tabs">
+      <div class="town-tabs hidden" id="town-tabs">
         <button class="town-tab active" data-town-tab="shops">商铺</button>
         <button class="town-tab" data-town-tab="quests">
           悬赏
           <span class="badge-dot hidden" id="tab-quest-badge"></span>
         </button>
-        <button class="town-tab" data-town-tab="bags">背箱</button>
+        <button class="town-tab" data-town-tab="bags">小院</button>
         <button class="town-tab" data-town-tab="codex">鱼谱</button>
         <button class="town-tab" data-town-tab="map">舆图</button>
       </div>
@@ -1328,19 +2211,60 @@
       <div id="town-body"></div>
     </div>
 
+    <!-- Qingxi Courtyard & Living Fish Pond Overlay (Package C1) -->
+    <div id="pond-overlay" class="hidden">
+      <div id="pond-viewport">
+        <div id="pond-frame">
+          <canvas id="pond-canvas" width="941" height="1672"></canvas>
+        </div>
+      </div>
+
+      <div class="pond-top-bar">
+        <button class="pond-pill" id="btn-pond-back"></button>
+        <div class="pond-pill pond-pill-static">
+          <strong>青溪别院</strong>
+          <span>·</span>
+          <span id="pond-count-badge">0/3 尾</span>
+        </div>
+        <div class="pond-pill-right">
+          <span class="pond-pill pond-pill-static" id="pond-weather-badge"></span>
+        </div>
+      </div>
+
+      <div id="pond-empty-hint" class="hidden">
+        一池活水初清，尚待灵鱼入画。<br />点击下方「放养管理」，从鱼护或背箱放入爱鱼吧。
+      </div>
+
+      <div id="pond-fish-card" class="hidden"></div>
+
+      <div class="pond-bottom-bar">
+        <button class="pond-dock-btn" id="btn-pond-manage"></button>
+        <button class="pond-dock-btn" id="btn-pond-bags"></button>
+        <button class="pond-dock-btn" id="btn-pond-zen"></button>
+      </div>
+
+      <div id="pond-drawer" class="hidden">
+        <div class="dbg-head">
+          <span class="inline-ico" id="pond-drawer-title"></span>
+          <button class="btn-mini" id="btn-pond-drawer-close">收起</button>
+        </div>
+        <div id="pond-drawer-body"></div>
+      </div>
+    </div>
+
     <!-- Save Manager Modal -->
     <div id="save-panel" class="hidden">
       <div class="dbg-head">
-        <span>💾 存档与备份（3 槽位 + JSON 导入导出）</span>
+        <span class="inline-ico" id="save-modal-title"></span>
         <button class="btn-mini" id="btn-save-close">关闭</button>
       </div>
       <div id="save-body"></div>
     </div>
 
-    <!-- M1 Prototype Tuning HUD -->
+    <!-- Localhost-Only Debug Tuning HUD -->
     <div id="debug-panel" class="hidden">
       <div class="dbg-head">
-        <span>⚙️ M1 核心手感调参（实时生效）</span>
+        <span class="inline-ico" id="debug-modal-title"></span>
         <button class="btn-mini" id="btn-debug-close">收起</button>
       </div>
       <div id="debug-body"></div>

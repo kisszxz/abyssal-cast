@@ -2,6 +2,7 @@ import { tuning } from '../config/tuning.js';
 import { getFishByWater } from '../config/fish.js';
 import { getBaitById } from '../config/items.js';
 import { pickRandomWeather, WEATHERS } from '../config/weather.js';
+import { pickVariant, isSpecialVariant, getVariantMeta, normalizeVariant } from '../config/variants.js';
 
 export const STAGE_W = 720;
 export const STAGE_H = 1280;
@@ -79,7 +80,9 @@ export class FishingSimulation {
 
     // Fight state (light N1 + Perfect Hook + Exhausted Counter-Attack)
     this.fightFish = null;
+    this.fightVariant = 'normal';
     this.fightWeight = 1;
+    this.devForcedVariant = null; // 仅开发环境调试指定异变用，线上恒为 null
     this.fightStartDepth = 0;
     this.fightProgress = 34;
     this.fightTension = 18;
@@ -95,6 +98,11 @@ export class FishingSimulation {
 
     this.lastResult = null;
     this.resultTimer = 0;
+    this.resultElapsed = 0;
+
+    // 巨物掠过与鱼群驱散演出（渊底巨影）
+    this.leviathanPass = null; // { x, dir, depthRatio, speed, elapsed, duration, scale, speciesId }
+    this.leviathanCooldown = 18 + Math.random() * 14;
 
     // Juice, Particles & Floating Callouts
     this.particles = [];
@@ -155,6 +163,12 @@ export class FishingSimulation {
     this.respawnHotspot();
     this.ensureBossChance(speciesList);
     this.populateTreasures();
+    this.leviathanPass = null;
+    this.leviathanCooldown =
+      this.weather?.id === 'dusk' || this.weather?.id === 'night'
+        ? 14 + Math.random() * 12
+        : 22 + Math.random() * 16;
+    this.audio.setWeatherAmbience?.(this.weather?.id || 'sunny');
   }
 
   populateTreasures() {
@@ -272,22 +286,119 @@ export class FishingSimulation {
       this.swimmers[this.swimmers.length - 1 - idx] = sw;
       spawnedNames.push(sp.name);
     });
+    this.triggerLeviathanPass(apexList[0]?.id);
     return spawnedNames;
   }
 
   cycleWeather() {
     const idx = WEATHERS.findIndex((w) => w.id === this.weather?.id);
     this.weather = WEATHERS[(idx + 1) % WEATHERS.length];
+    this.audio.setWeatherAmbience?.(this.weather.id);
     return this.weather;
   }
 
-  makeSwimmer(species, randomX = false) {
+  triggerLeviathanPass(speciesId = null) {
+    if (this.leviathanPass) return;
+    const water = this.sm.getCurrentWater();
+    const dir = Math.random() < 0.5 ? 1 : -1;
+    const startX = dir === 1 ? this.cameraX - 240 : this.cameraX + STAGE_W + 240;
+    const duration = 6.2;
+    const speed = (STAGE_W + 520) / duration;
+
+    // 巨影现身前，中浅层小鱼率先向左右两边惊散逃逸！
+    const midX = this.cameraX + STAGE_W * 0.5;
+    for (const sw of this.swimmers) {
+      if (sw === this.activeSwimmer) continue;
+      if (sw.species.rarity === 'boss' || sw.species.rarity === 'mythic' || sw.species.rarity === 'secret') continue;
+      sw.spooked = Math.max(sw.spooked, 3.4);
+      sw.interest = 0;
+      sw.fleeDir = sw.x >= midX ? 1 : -1;
+      sw.dir = sw.fleeDir;
+    }
+
+    this.leviathanPass = {
+      x: startX,
+      dir,
+      depthRatio: 0.64 + Math.random() * 0.16,
+      speed,
+      elapsed: 0,
+      duration,
+      scale: 1.0,
+      speciesId: speciesId || water.bossFishId || 'golden_dragon_carp',
+    };
+    this.leviathanCooldown =
+      this.weather?.id === 'dusk' || this.weather?.id === 'night'
+        ? 30 + Math.random() * 18
+        : 44 + Math.random() * 24;
+    this.audio.playLeviathanPass?.(duration);
+  }
+
+  updateLeviathan(dt) {
+    if (this.leviathanPass) {
+      const lp = this.leviathanPass;
+      lp.elapsed += dt;
+      // 延迟 0.45 秒开始巨影入镜，让小鱼先逃散，制造压迫感
+      if (lp.elapsed > 0.45) {
+        lp.x += lp.dir * lp.speed * dt;
+      }
+      if (lp.elapsed >= lp.duration + 0.6) {
+        this.leviathanPass = null;
+      }
+      return;
+    }
+
+    if (this.phase === 'FIGHT' || this.phase === 'RESULT') return;
+    this.leviathanCooldown -= dt;
+    if (this.leviathanCooldown <= 0) {
+      const apex = this.swimmers.find(
+        (sw) => sw.species.rarity === 'boss' || sw.species.rarity === 'mythic' || sw.species.rarity === 'secret'
+      );
+      if (apex || Math.random() < 0.65) {
+        this.triggerLeviathanPass(apex?.species.id || null);
+      } else {
+        this.leviathanCooldown = 22 + Math.random() * 14;
+      }
+    }
+  }
+
+  /** 预留概率修正上下文（供后续 C3 天气、林娘茶签、特殊鱼饵接入；默认返回 null 维持初始分布） */
+  getVariantModifiers() {
+    if (this.devForcedVariant) {
+      return { forcedVariant: this.devForcedVariant };
+    }
+    return null;
+  }
+
+  /** 仅开发环境调试用：指定下次新鱼异变，并在船下就近生成一尾供立即抛竿测试 */
+  setDevForcedVariant(variant = null) {
+    this.devForcedVariant = variant ? normalizeVariant(variant) : null;
+    if (this.devForcedVariant && this.devForcedVariant !== 'normal') {
+      const water = this.sm.getCurrentWater();
+      const list = getFishByWater(water.id);
+      // 青溪优先放一条青溪青鲤，直接展示 V3 专属四色鲤精绘
+      const targetSp = list.find((f) => f.id === 'qingxi_carp') || list[0];
+      if (targetSp) {
+        const sw = this.makeSwimmer(targetSp, true, this.devForcedVariant);
+        sw.x = Math.max(120, Math.min(WORLD_W - 120, this.getCastDropX() + 45));
+        sw.depth = Math.max(2.5, targetSp.minDepth + 1.5);
+        this.swimmers[0] = sw;
+      }
+    }
+    return this.devForcedVariant;
+  }
+
+  makeSwimmer(species, randomX = false, variantOverride = null) {
     const dir = Math.random() < 0.5 ? 1 : -1;
     const depth = species.minDepth + Math.random() * (species.maxDepth - species.minDepth);
     const x = randomX ? 90 + Math.random() * (WORLD_W - 180) : dir === 1 ? -90 : WORLD_W + 90;
+    // 铁律：每条新鱼仅在首次创建时抽取一次 variant 并永久绑定
+    const variant = variantOverride
+      ? normalizeVariant(variantOverride)
+      : pickVariant(Math.random(), this.getVariantModifiers());
     return {
       id: Math.random().toString(36).slice(2),
       species,
+      variant,
       x,
       depth,
       dir,
@@ -295,6 +406,8 @@ export class FishingSimulation {
       tailPhase: Math.random() * Math.PI * 2,
       interest: 0,
       spooked: 0,
+      fleeDir: 0,
+      glintSeed: Math.random() * 100,
     };
   }
 
@@ -399,7 +512,7 @@ export class FishingSimulation {
     this.ensureBossChance(getFishByWater(water.id));
 
     if (this.inHotspotCast) {
-      this.spawnPopup(this.hookX, WATER_SURFACE_Y - 34, '✨ 落入灵泉鱼窝！稀有率+45%', '#ffe294');
+      this.spawnPopup(this.hookX, WATER_SURFACE_Y - 34, '落入灵泉鱼窝 · 稀有率+45%', '#ffe294');
     }
 
     this.spawnSplash(this.hookX, WATER_SURFACE_Y, 12);
@@ -433,6 +546,7 @@ export class FishingSimulation {
 
     this.phase = 'FIGHT';
     this.fightFish = sp;
+    this.fightVariant = normalizeVariant(this.activeSwimmer.variant);
     this.fightWeight = Number(weight.toFixed(2));
     this.fightStartDepth = this.hookDepth;
     this.fightProgress = isPerfect ? tierCfg.start + tierCfg.perfect : tierCfg.start;
@@ -450,7 +564,7 @@ export class FishingSimulation {
     if (isPerfect) {
       this.hitStop = 0.095;
       this.triggerShake(9, 0.22);
-      this.spawnPopup(this.hookX, hookY - 46, `⚡ 神速刺鱼！进度 +${tierCfg.perfect}%`, '#ffe082');
+      this.spawnPopup(this.hookX, hookY - 46, `神速刺鱼 · 进度 +${tierCfg.perfect}%`, '#ffe082');
       this.spawnRipple(this.hookX, hookY, '#ffe082', 95);
       this.audio.playPerfectHook();
     } else {
@@ -482,6 +596,7 @@ export class FishingSimulation {
     this.updateBoat(dt);
     this.updateParticles(dt);
     this.updateTreasures(dt);
+    this.updateLeviathan(dt);
     this.updateSwimmers(dt);
 
     const water = this.sm.getCurrentWater();
@@ -570,6 +685,7 @@ export class FishingSimulation {
     } else if (this.phase === 'FIGHT') {
       this.updateFight(dt);
     } else if (this.phase === 'RESULT') {
+      this.resultElapsed += dt;
       this.resultTimer -= dt;
       if (this.resultTimer <= 0) {
         this.phase = 'IDLE';
@@ -655,14 +771,14 @@ export class FishingSimulation {
       const gain = Math.round(minG + Math.random() * (maxG - minG));
       this.sm.state.gold += gain;
       this.sm.emit();
-      this.spawnPopup(tr.x, ty - 18, `🪙 沉水钱袋 +${gain} 文`, '#ffe082');
+      this.spawnPopup(tr.x, ty - 18, `沉水钱袋 +${gain} 文`, '#ffe082');
     } else if (tr.kind === 'silk') {
       const maxD = this.sm.getMaxDurability();
       const before = this.sm.state.durability;
       this.sm.state.durability = Math.min(maxD, before + 18);
       const actual = this.sm.state.durability - before;
       this.sm.emit();
-      this.spawnPopup(tr.x, ty - 18, actual > 0 ? `🧵 浮水灵丝 耐久+${actual}` : `🧵 浮水灵丝 +${minG} 文`, '#8ef0dd');
+      this.spawnPopup(tr.x, ty - 18, actual > 0 ? `浮水灵丝 · 耐久+${actual}` : `浮水灵丝 +${minG} 文`, '#8ef0dd');
       if (actual === 0) {
         this.sm.state.gold += minG;
         this.sm.emit();
@@ -672,7 +788,7 @@ export class FishingSimulation {
       const bait = getBaitById(baitId);
       this.sm.state.baits[baitId] = (this.sm.state.baits[baitId] || 0) + 1;
       this.sm.emit();
-      this.spawnPopup(tr.x, ty - 18, `🎁 古玉秘匣 · ${bait.name}×1`, '#f2c15a');
+      this.spawnPopup(tr.x, ty - 18, `古玉秘匣 · ${bait.name}×1`, '#f2c15a');
     }
 
     this.spawnRipple(tr.x, ty, '#ffe082', 64);
@@ -699,8 +815,11 @@ export class FishingSimulation {
         continue;
       }
 
-      sw.tailPhase += dt * (4 + sw.speed * 0.08);
-      if (sw.spooked > 0) sw.spooked = Math.max(0, sw.spooked - dt);
+      sw.tailPhase += dt * (sw.spooked > 0 && sw.fleeDir ? 13 : 4 + sw.speed * 0.08);
+      if (sw.spooked > 0) {
+        sw.spooked = Math.max(0, sw.spooked - dt);
+        if (sw.spooked <= 0) sw.fleeDir = 0;
+      }
 
       if (hookActive && sw.spooked <= 0) {
         const baitAttr = this.getBaitAttraction(bait, sw.species);
@@ -730,6 +849,12 @@ export class FishingSimulation {
         sw.dir = dx >= 0 ? 1 : -1;
         sw.x += Math.sign(dx) * Math.min(Math.abs(dx), sw.speed * 1.38 * dt);
         sw.depth += Math.sign(dd) * Math.min(Math.abs(dd), 3.0 * depthScale * dt);
+      } else if (sw.spooked > 0 && sw.fleeDir) {
+        sw.dir = sw.fleeDir;
+        sw.x += sw.fleeDir * sw.speed * 2.35 * dt;
+        if (sw.x < -150 || sw.x > WORLD_W + 150) {
+          this.swimmers[i] = this.spawnSwimmer(speciesList, false);
+        }
       } else {
         sw.x += sw.dir * sw.speed * dt;
         if (sw.x < -150 || sw.x > WORLD_W + 150) {
@@ -797,7 +922,7 @@ export class FishingSimulation {
     if (!this.looseHookWarned && this.fightDuration >= this.fightTimeLimitSec * 0.75) {
       this.looseHookWarned = true;
       const hy = depthToY(this.hookDepth, water.maxDepth);
-      this.spawnPopup(this.hookX, hy - 54, '⚠️ 鱼钩隐有松动，速速收线！', '#ffcf78');
+      this.spawnPopup(this.hookX, hy - 54, '鱼钩隐有松动，速速收线', '#ffcf78');
       this.triggerShake(4, 0.15);
     }
     if (this.fightDuration >= this.fightTimeLimitSec) {
@@ -813,7 +938,7 @@ export class FishingSimulation {
       this.intentTimer = 1.65;
       this.fightProgress = Math.max(54, this.fightProgress - 10);
       const hy = depthToY(this.hookDepth, water.maxDepth);
-      this.spawnPopup(this.hookX, hy - 44, '🔥 濒水绝命反扑 · 立刻松手！', '#ff7b7b');
+      this.spawnPopup(this.hookX, hy - 44, '濒水绝命反扑 · 立刻松手', '#ff7b7b');
       this.triggerShake(9, 0.28);
       this.audio.playSurge();
     }
@@ -844,13 +969,13 @@ export class FishingSimulation {
           this.fishIntent = 'TELEGRAPH';
           this.intentTimer = 0.52;
           const hy = depthToY(this.hookDepth, water.maxDepth);
-          this.spawnPopup(this.hookX, hy - 42, '⚡ 回马枪 · 当心二连冲！', '#ffd56b');
+          this.spawnPopup(this.hookX, hy - 42, '回马枪 · 当心二连冲', '#ffd56b');
           this.audio.playWarning();
         } else {
           this.fishIntent = 'EXHAUSTED';
           this.intentTimer = tuning.exhaustedSec;
           const hy = depthToY(this.hookDepth, water.maxDepth);
-          this.spawnPopup(this.hookX, hy - 38, '✨ 鱼已力竭 · 趁势猛收！', '#8ef0dd');
+          this.spawnPopup(this.hookX, hy - 38, '鱼已力竭 · 趁势猛收', '#8ef0dd');
           this.audio.playExhaustedCue();
         }
       } else {
@@ -928,7 +1053,8 @@ export class FishingSimulation {
 
   completeCatch() {
     const sp = this.fightFish;
-    const outcome = this.sm.addCatch(sp, this.fightWeight, this.fightStartDepth);
+    const caughtVariant = normalizeVariant(this.fightVariant);
+    const outcome = this.sm.addCatch(sp, this.fightWeight, this.fightStartDepth, caughtVariant);
     const duraCost =
       sp.rarity === 'secret' || sp.rarity === 'mythic'
         ? tuning.bossDurabilityCost + 8
@@ -952,20 +1078,42 @@ export class FishingSimulation {
       this.respawnHotspot(this.hotspot.x);
     }
 
+    const water = this.sm.getCurrentWater();
+    const waterSpecies = getFishByWater(water.id);
+    const waterCodexCaught = waterSpecies.filter((f) => Boolean(this.sm.state.codex[f.id])).length;
+    const isRareTier =
+      sp.rarity === 'secret' || sp.rarity === 'boss' || sp.rarity === 'mythic' || sp.rarity === 'rare';
+    const isVar = isSpecialVariant(caughtVariant);
+
     this.phase = 'RESULT';
-    this.resultTimer = 3.2;
+    this.resultElapsed = 0;
+    this.resultTimer = outcome.isNewVariant ? 5.2 : isVar || isRareTier || outcome.isNewSpecies ? 4.4 : 3.2;
     this.holdingInput = false;
     this.hookDepth = 0;
     this.activeSwimmer = null;
-    this.spawnSplash(this.hookX, WATER_SURFACE_Y, 26);
-    this.triggerShake(7, 0.24);
-    this.audio.playCatchFanfare(
-      sp.rarity === 'secret' || sp.rarity === 'boss' || sp.rarity === 'mythic' || sp.rarity === 'rare'
-    );
+    this.spawnSplash(this.hookX, WATER_SURFACE_Y, isVar || isRareTier ? 36 : 24);
+    this.triggerShake(caughtVariant === 'dragon' ? 11 : isVar || isRareTier ? 9 : 6, isVar ? 0.34 : 0.22);
+
+    if (isVar) {
+      this.audio.playVariantFanfare?.(caughtVariant);
+    } else {
+      this.audio.playCatchFanfare(isRareTier);
+    }
+    if (outcome.isNewVariant || outcome.isNewSpecies || outcome.isRecordBreak) {
+      setTimeout(() => this.audio.playSealStamp?.(), 280);
+    }
+    if (outcome.isNewVariant) {
+      const vm = getVariantMeta(caughtVariant);
+      this.onToast?.(`首获山海异珍：【${vm.name} · ${sp.name}】已录异珍录并自动开启保护`);
+    }
 
     this.lastResult = {
       type: 'CAUGHT',
       species: sp,
+      waterName: water.name,
+      waterCodexCaught,
+      waterCodexTotal: waterSpecies.length,
+      isRareTier,
       ...outcome,
       remainingDura,
     };
@@ -985,6 +1133,7 @@ export class FishingSimulation {
     }
 
     this.phase = 'RESULT';
+    this.resultElapsed = 0;
     this.resultTimer = 2.0;
     this.holdingInput = false;
     this.hookDepth = 0;
@@ -1011,6 +1160,7 @@ export class FishingSimulation {
       this.activeSwimmer.interest = 0;
     }
     this.phase = 'RESULT';
+    this.resultElapsed = 0;
     this.resultTimer = 2.0;
     this.holdingInput = false;
     this.hookDepth = 0;

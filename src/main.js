@@ -1,10 +1,28 @@
 import { BAITS } from './config/items.js';
 import { getFishById, getFishByWater } from './config/fish.js';
+import { ART_PALETTE } from './config/artAssets.js';
+import {
+  SPECIAL_VARIANT_IDS,
+  pickVariant,
+  resolveExclusiveSkin,
+  resolveVariantWeights,
+  getVariantCodexKey,
+} from './config/variants.js';
 import { GameStateManager } from './engine/state.js';
 import { SafeAudioEngine } from './engine/audio.js';
+import { perfProfile } from './engine/perf.js';
 import { FishingSimulation, STAGE_W, STAGE_H, WORLD_W } from './engine/fishing.js';
 import { CanvasRenderer } from './render/canvasRenderer.js';
+import {
+  prewarmWaterAssets,
+  preloadVariantSkins,
+  getVariantFishAsset,
+  _setVariantAssetFailedForTest,
+} from './render/assetLoader.js';
 import { TownUIController } from './ui/townUI.js';
+import { PondUIController } from './ui/pondUI.js';
+import { StartScreenController } from './ui/startScreen.js';
+import { ICONS, weatherIcon, baitGlyphSvg } from './ui/icons.js';
 
 const sm = new GameStateManager();
 const audio = new SafeAudioEngine(sm);
@@ -20,8 +38,13 @@ const elGold = document.getElementById('hud-gold');
 const elBag = document.getElementById('hud-bag');
 const elDuraFill = document.getElementById('hud-dura-fill');
 const elDuraText = document.getElementById('hud-dura-text');
+const elBottomDock = document.getElementById('bottom-dock');
 const elBaitStrip = document.getElementById('bait-strip');
 const btnPrimary = document.getElementById('btn-primary');
+const elPrimaryText = document.getElementById('btn-primary-text');
+const elReelWrap = document.getElementById('reel-btn-wrap');
+const elTensionRingFill = document.getElementById('tension-ring-fill');
+const elTensionRingLabel = document.getElementById('tension-ring-label');
 const btnSubLeft = document.getElementById('btn-sub-left');
 const btnTown = document.getElementById('btn-town');
 const btnMute = document.getElementById('btn-mute');
@@ -29,11 +52,48 @@ const btnSave = document.getElementById('btn-save');
 const btnDebug = document.getElementById('btn-debug');
 const elTownBadge = document.getElementById('btn-town-badge');
 const elToast = document.getElementById('toast-banner');
+const elCatchActions = document.getElementById('catch-result-actions');
+const btnCatchToPond = document.getElementById('btn-catch-to-pond');
+const btnCatchSkip = document.getElementById('btn-catch-skip');
 const startOverlay = document.getElementById('start-overlay');
 const btnStart = document.getElementById('start');
+const btnStartCodex = document.getElementById('btn-start-codex');
+const btnStartSave = document.getElementById('btn-start-save');
 
-// Strict Localhost-Only Debug Guard:
-// Production deployments (e.g. jade-abyss.netlify.app) NEVER mount debug cheats/full-map tools even with ?debug=1!
+// 静态国风 SVG 图标初始化（零 Emoji）
+btnSave.innerHTML = ICONS.scrollBook;
+if (btnDebug) btnDebug.innerHTML = ICONS.tune;
+const elTownSave = document.getElementById('btn-town-save');
+if (elTownSave) elTownSave.innerHTML = ICONS.scrollBook;
+const elTownBack = document.getElementById('btn-town-back');
+if (elTownBack) elTownBack.innerHTML = `${ICONS.backTown}<span>古镇</span>`;
+const elTownTitle = document.getElementById('town-header-title');
+if (elTownTitle) elTownTitle.innerHTML = `${ICONS.lantern}<span>青溪古镇</span>`;
+const elSaveTitle = document.getElementById('save-modal-title');
+if (elSaveTitle) elSaveTitle.innerHTML = `${ICONS.scrollBook}<span>典籍存档与备份（3 槽位）</span>`;
+const elDbgTitle = document.getElementById('debug-modal-title');
+if (elDbgTitle) elDbgTitle.innerHTML = `${ICONS.tune}<span>核心手感调参（实时生效）</span>`;
+const elPondBack = document.getElementById('btn-pond-back');
+if (elPondBack) elPondBack.innerHTML = `${ICONS.backTown}<span>古镇</span>`;
+const elPondManage = document.getElementById('btn-pond-manage');
+if (elPondManage) elPondManage.innerHTML = `${ICONS.lotus}<span>放养管理</span>`;
+const elPondBags = document.getElementById('btn-pond-bags');
+if (elPondBags) elPondBags.innerHTML = `${ICONS.chest}<span>小院背箱</span>`;
+const elPondZen = document.getElementById('btn-pond-zen');
+if (elPondZen) elPondZen.innerHTML = `${ICONS.eye}<span>静观模式</span>`;
+const elPondDrawerTitle = document.getElementById('pond-drawer-title');
+if (elPondDrawerTitle) elPondDrawerTitle.innerHTML = `${ICONS.lotus}<span>青溪别院 · 放养与景致</span>`;
+
+// 根据存档进度调整启动按钮文案（含 v1 迁移存档）
+if (
+  sm.state.totalCaught > 0 ||
+  sm.state.tripCount > 1 ||
+  Object.keys(sm.state.codex || {}).length > 0
+) {
+  btnStart.textContent = '继续江湖';
+}
+
+// Strict Localhost-Only Debug Guard
 const IS_LOCALHOST =
   window.location.hostname === 'localhost' ||
   window.location.hostname === '127.0.0.1' ||
@@ -54,19 +114,47 @@ function showToast(msg) {
   }, 2400);
 }
 
+function prewarmCurrentWater() {
+  const wid = sm.state.currentWaterId;
+  const fids = getFishByWater(wid).map((f) => f.id);
+  prewarmWaterAssets(wid, fids);
+  preloadVariantSkins();
+}
+
+const pondUI = new PondUIController(sm, audio, {
+  getWeather: () => sim.weather,
+  onReturnTown: () => {
+    townUI.openTown('scene');
+  },
+  onOpenBags: () => {
+    townUI.openTown('bags');
+  },
+  onToast: showToast,
+});
+
+function announcePondPutResult(res) {
+  pondUI.handlePutSuccess(res);
+}
+
 const townUI = new TownUIController(sm, audio, {
   enableDebug: IS_DEBUG_MODE,
+  onOpenPond: () => {
+    pondUI.open();
+  },
+  onPondPutSuccess: announcePondPutResult,
   onSailOut: () => {
     sim.cancelCast();
     sim.populateWater({ rotateWeather: true });
+    prewarmCurrentWater();
     updateHud();
     if (sim.weather) {
-      showToast(`${sim.weather.icon} 今日天色【${sim.weather.name}】：${sim.weather.hint}`);
+      showToast(`今日天色【${sim.weather.name}】：${sim.weather.hint}`);
     }
   },
   onSelectWater: () => {
     sim.cancelCast();
     sim.populateWater({ rotateWeather: true });
+    prewarmCurrentWater();
     updateHud();
   },
   onSpawnBoss: () => sim.spawnApexShowcase(),
@@ -75,7 +163,37 @@ const townUI = new TownUIController(sm, audio, {
     updateHud();
     return w;
   },
+  onSetForcedVariant: IS_DEBUG_MODE ? (v) => sim.setDevForcedVariant(v) : null,
+  onGrantFourKoi: IS_DEBUG_MODE
+    ? () => {
+        const sp = getFishById('qingxi_carp');
+        if (!sp) return;
+        let added = 0;
+        for (const v of SPECIAL_VARIANT_IDS) {
+          const out = sm.addCatch(sp, Number((2.2 + added * 0.45).toFixed(2)), 6, v);
+          if (out.storedInBackpack) {
+            // 尽量移入存储箱避免占满背包，便于直接进别院与背箱检验
+            sm.moveToStorage(out.catchItem.instanceId);
+          }
+          added += 1;
+        }
+        showToast(`开发测试：已生成墨染/金鳞/月华/龙纹青鲤共 ${added} 尾（已录入异珍录并受保护）`);
+      }
+    : null,
   onToast: showToast,
+});
+
+// 动态启动首页控制器（jade-dawn.webp）
+const startScreen = new StartScreenController({
+  overlayEl: startOverlay,
+  canvasEl: document.getElementById('start-canvas'),
+  titleWrapEl: document.getElementById('start-title-wrap'),
+  actionWrapEl: document.getElementById('start-action-wrap'),
+  onEnterGame: () => {
+    prewarmCurrentWater();
+    audio.setWeatherAmbience(sim.weather?.id || 'sunny');
+    audio.setSceneMode('water');
+  },
 });
 
 sim.onToast = showToast;
@@ -83,12 +201,22 @@ sim.onForcedReturn = () => {
   const { repairFee } = sm.returnToTown({ forcedBySnap: true });
   showToast(
     repairFee > 0
-      ? `鱼线耐久耗尽，顺流返港修整（扣修船费 ${repairFee} 文，渔获全数保住！）`
-      : '鱼线耐久耗尽，平安返港修整！'
+      ? `鱼线耐久耗尽，顺流返港修整（扣修船费 ${repairFee} 文，渔获全数保住）`
+      : '鱼线耐久耗尽，平安返港修整'
   );
-  townUI.openTown('shops');
+  townUI.openTown('scene');
   updateHud();
 };
+
+function getVisibleBaits(s) {
+  // 隐藏数量为 0 且尚未到解锁阶段的高阶鱼饵，保持界面清爽
+  return BAITS.filter((b, idx) => {
+    const cnt = s.baits[b.id] || 0;
+    if (cnt > 0 || s.currentBaitId === b.id || b.id === 'wheat_bait') return true;
+    // 随船只阶数逐步展示对应水层鱼饵，便于玩家知晓可补货
+    return idx <= s.boatLevel + 1;
+  });
+}
 
 function updateHud() {
   const s = sm.state;
@@ -98,16 +226,17 @@ function updateHud() {
 
   elWaterName.textContent = water.name;
   if (elWeather && sim.weather) {
-    elWeather.textContent = `${sim.weather.icon}${sim.weather.name}`;
+    elWeather.innerHTML = `${weatherIcon(sim.weather.id)}<span>${sim.weather.name}</span>`;
   }
   elGold.textContent = `${s.gold} 文`;
-  elBag.textContent = `${s.backpack.length}/${bagCap}`;
+  elBag.textContent = `鱼护 ${s.backpack.length}/${bagCap}`;
   elBag.classList.toggle('full', s.backpack.length >= bagCap);
 
   const duraPct = Math.max(0, Math.min(100, (s.durability / maxDura) * 100));
   elDuraFill.style.width = `${duraPct}%`;
-  elDuraFill.style.background = duraPct < 28 ? '#e05a4f' : duraPct < 55 ? '#f2bd4e' : '#65cbb9';
-  elDuraText.textContent = `线 ${s.durability}/${maxDura}`;
+  elDuraFill.style.background =
+    duraPct < 28 ? ART_PALETTE.vermilion : duraPct < 55 ? ART_PALETTE.bronzeGold : ART_PALETTE.jade;
+  elDuraText.textContent = `耐久 ${s.durability}/${maxDura}`;
 
   const claimable = sm.getClaimableQuestCount();
   if (elTownBadge) {
@@ -115,25 +244,28 @@ function updateHud() {
     elTownBadge.classList.toggle('hidden', claimable <= 0);
   }
 
-  btnMute.textContent = s.muted ? '🔇' : '🔊';
+  btnMute.innerHTML = s.muted ? ICONS.bellOff : ICONS.bellOn;
 
-  elBaitStrip.innerHTML = BAITS.map((b) => {
-    const cnt = s.baits[b.id] || 0;
-    const active = s.currentBaitId === b.id ? 'active' : '';
-    const empty = cnt <= 0 ? 'empty' : '';
-    return `
-      <button class="bait-chip ${active} ${empty}" data-pick-bait="${b.id}">
-        <span class="bait-dot" style="background:${b.color}"></span>
-        <span>${b.name.slice(0, 2)}</span>
-        <strong>${cnt}</strong>
-      </button>
-    `;
-  }).join('');
+  const visibleBaits = getVisibleBaits(s);
+  elBaitStrip.innerHTML = visibleBaits
+    .map((b) => {
+      const cnt = s.baits[b.id] || 0;
+      const active = s.currentBaitId === b.id ? 'active' : '';
+      const empty = cnt <= 0 ? 'empty' : '';
+      return `
+        <button class="bait-chip ${active} ${empty}" data-pick-bait="${b.id}">
+          ${baitGlyphSvg(b.id, b.color)}
+          <span>${b.name.slice(0, 2)}</span>
+          <strong>${cnt}</strong>
+        </button>
+      `;
+    })
+    .join('');
 
   elBaitStrip.querySelectorAll('[data-pick-bait]').forEach((btn) => {
     btn.addEventListener('click', () => {
       if (sim.phase !== 'IDLE' && sim.phase !== 'RESULT') {
-        showToast('收竿后再换鱼饵！');
+        showToast('收竿后再换鱼饵');
         return;
       }
       const res = sm.selectBait(btn.dataset.pickBait);
@@ -143,39 +275,66 @@ function updateHud() {
   });
 }
 
+const RING_CIRCUMFERENCE = 2 * Math.PI * 50; // r = 50 -> 314.16
+
 function updateActionButtons() {
   const ph = sim.phase;
-  btnPrimary.classList.remove('phase-bite', 'phase-surge', 'phase-calm');
+  btnPrimary.classList.remove('phase-bite', 'phase-surge', 'phase-calm', 'is-reeling');
+
+  const inFight = ph === 'FIGHT';
+  elReelWrap.classList.toggle('in-fight', inFight);
+  elBottomDock?.classList.toggle('in-fight', inFight);
+  syncCatchResultActions();
+
+  if (inFight) {
+    const tPct = Math.max(0, Math.min(100, sim.fightTension));
+    const offset = RING_CIRCUMFERENCE * (1 - tPct / 100);
+    elTensionRingFill.style.strokeDashoffset = offset.toFixed(2);
+
+    let ringColor = ART_PALETTE.jade;
+    if (sim.fishIntent === 'EXHAUSTED') ringColor = ART_PALETTE.skyCyan;
+    else if (tPct > 76) ringColor = ART_PALETTE.vermilion;
+    else if (tPct > 48) ringColor = ART_PALETTE.bronzeGold;
+
+    elTensionRingFill.style.stroke = ringColor;
+    elReelWrap.classList.toggle('is-danger', tPct > 76);
+    elTensionRingLabel.textContent =
+      sim.fishIntent === 'EXHAUSTED' ? '力竭 · 零涨' : `张力 ${Math.round(tPct)}%`;
+  } else {
+    elTensionRingFill.style.strokeDashoffset = RING_CIRCUMFERENCE.toFixed(2);
+    elReelWrap.classList.remove('is-danger');
+  }
 
   if (ph === 'IDLE' || ph === 'RESULT') {
-    btnPrimary.textContent = sim.isDropInHotspot() ? '✨ 鱼窝抛竿！' : '抛竿入水';
+    elPrimaryText.innerHTML = sim.isDropInHotspot() ? '鱼窝<br />抛竿' : '抛竿<br />入水';
     btnSubLeft.textContent = '山海鱼谱';
     btnSubLeft.dataset.mode = 'codex';
   } else if (ph === 'SINKING') {
-    btnPrimary.textContent = sim.weedTangled ? '🌿 轻点抖竿脱草' : '点按 · 悬停诱鱼';
+    elPrimaryText.innerHTML = sim.weedTangled ? '轻点<br />脱草' : '点按<br />悬停';
     btnSubLeft.textContent = '收竿重抛';
     btnSubLeft.dataset.mode = 'cancel';
   } else if (ph === 'HOVERING') {
-    btnPrimary.textContent = '轻抖诱鱼';
+    elPrimaryText.innerHTML = '轻抖<br />诱鱼';
     btnSubLeft.textContent = '继续下沉';
     btnSubLeft.dataset.mode = 'sink';
   } else if (ph === 'BITE') {
-    btnPrimary.textContent = '快！按住提竿！';
+    elPrimaryText.innerHTML = '速提<br />起竿';
     btnPrimary.classList.add('phase-bite');
     btnSubLeft.textContent = '—';
     btnSubLeft.dataset.mode = 'none';
   } else if (ph === 'FIGHT') {
+    if (sim.holdingInput) btnPrimary.classList.add('is-reeling');
     if (sim.fishIntent === 'SURGE') {
-      btnPrimary.textContent = '松手泄力！！';
+      elPrimaryText.innerHTML = '松手<br />泄力';
       btnPrimary.classList.add('phase-surge');
     } else if (sim.fishIntent === 'EXHAUSTED') {
-      btnPrimary.textContent = '✨ 按住双倍猛收！';
+      elPrimaryText.innerHTML = '双倍<br />猛收';
       btnPrimary.classList.add('phase-calm');
     } else if (sim.fishIntent === 'TELEGRAPH') {
-      btnPrimary.textContent = '准备松手…';
+      elPrimaryText.innerHTML = '准备<br />松手';
       btnPrimary.classList.add('phase-bite');
     } else {
-      btnPrimary.textContent = sim.holdingInput ? '收线拉近中…' : '按住收线！';
+      elPrimaryText.innerHTML = sim.holdingInput ? '收线<br />拉近' : '按住<br />收线';
       btnPrimary.classList.add('phase-calm');
     }
     btnSubLeft.textContent = '搏鱼中';
@@ -183,7 +342,7 @@ function updateActionButtons() {
   }
 }
 
-// ---- Zero-Conflict Mobile 3C Input: Floating Horizontal Virtual Joystick + 1:1 Hook Drag + Button Cast ----
+// ---- Zero-Conflict Mobile 3C Input ----
 function clientToCanvasPos(clientX, clientY) {
   const rect = canvas.getBoundingClientRect();
   return {
@@ -193,9 +352,76 @@ function clientToCanvasPos(clientX, clientY) {
   };
 }
 
+function isAnyModalOpen() {
+  return townUI.isOpen() || pondUI.isOpen() || !startOverlay.classList.contains('hidden');
+}
+
+let lastCatchActionKey = '';
+function syncCatchResultActions() {
+  if (!elCatchActions) return;
+  const res = sim.phase === 'RESULT' ? sim.lastResult : null;
+  const show = Boolean(
+    res &&
+      res.type === 'CAUGHT' &&
+      res.storedInBackpack &&
+      res.catchItem?.instanceId &&
+      !isAnyModalOpen()
+  );
+  elCatchActions.classList.toggle('hidden', !show);
+  if (!show) {
+    lastCatchActionKey = '';
+    return;
+  }
+
+  const iid = res.catchItem.instanceId;
+  const pond = sm.getPondState();
+  const cap = sm.getPondCapacity();
+  const alreadyInPond = pond.fishes.some((f) => f.instanceId === iid);
+  const stillInBackpack = sm.state.backpack.some((f) => f.instanceId === iid);
+  const pondFull = pond.fishes.length >= cap;
+  const key = `${iid}:${alreadyInPond}:${stillInBackpack}:${pond.fishes.length}/${cap}`;
+  if (key === lastCatchActionKey) return;
+  lastCatchActionKey = key;
+
+  if (alreadyInPond) {
+    btnCatchToPond.disabled = true;
+    btnCatchToPond.innerHTML = `${ICONS.check}<span>已入青溪别院</span>`;
+  } else if (!stillInBackpack) {
+    btnCatchToPond.disabled = true;
+    btnCatchToPond.innerHTML = `${ICONS.pondIn}<span>已移出鱼护</span>`;
+  } else if (pondFull) {
+    btnCatchToPond.disabled = true;
+    btnCatchToPond.innerHTML = `${ICONS.lotus}<span>别院已满 (${pond.fishes.length}/${cap})</span>`;
+  } else {
+    btnCatchToPond.disabled = false;
+    btnCatchToPond.innerHTML = `${ICONS.pondIn}<span>收入别院 (${pond.fishes.length}/${cap})</span>`;
+  }
+}
+
+btnCatchToPond?.addEventListener('click', () => {
+  const res = sim.lastResult;
+  if (sim.phase !== 'RESULT' || res?.type !== 'CAUGHT' || !res.catchItem?.instanceId) return;
+  const moveRes = sm.moveFishToPond(res.catchItem.instanceId, 'backpack');
+  if (moveRes.ok) {
+    announcePondPutResult(moveRes);
+    // 略延长展示时间，让玩家看清已入池反馈
+    sim.resultTimer = Math.max(sim.resultTimer, 1.4);
+  } else {
+    showToast(moveRes.msg);
+  }
+  syncCatchResultActions();
+});
+
+btnCatchSkip?.addEventListener('click', () => {
+  if (sim.phase === 'RESULT') {
+    sim.castLine();
+    syncCatchResultActions();
+  }
+});
+
 function onPrimaryDown(e) {
   if (e) e.preventDefault();
-  if (townUI.isOpen() || !startOverlay.classList.contains('hidden')) return;
+  if (isAnyModalOpen()) return;
   sim.pressAction();
 }
 function onPrimaryUp(e) {
@@ -205,12 +431,6 @@ function onPrimaryUp(e) {
 
 btnPrimary.addEventListener('pointerdown', onPrimaryDown);
 
-// Canvas gesture router:
-// - IDLE / RESULT: Press & hold anywhere + slide left/right = buttery smooth analog virtual joystick sailing!
-//                  Release = smooth water glide stop; casting stays cleanly on bottom button (zero wasted baits!).
-// - SINKING: Drag left/right = direct 1:1 responsive hook steering to dodge small fish & scoop treasures;
-//            short tap (<10px) stops & jigs!
-// - HOVERING / BITE / FIGHT: Direct press/hold acts as 1-thumb jig / hook-set / reel!
 let canvasPointerActive = false;
 let pointerDownPhase = null;
 let pointerStartX = 0;
@@ -219,7 +439,7 @@ let pointerOriginCanvas = { x: 360, y: 640 };
 let pointerDragged = false;
 
 canvas.addEventListener('pointerdown', (e) => {
-  if (townUI.isOpen() || !startOverlay.classList.contains('hidden')) return;
+  if (isAnyModalOpen()) return;
   e.preventDefault();
   audio.unlock();
   canvasPointerActive = true;
@@ -234,7 +454,7 @@ canvas.addEventListener('pointerdown', (e) => {
   if (sim.phase === 'IDLE' || sim.phase === 'RESULT') {
     sim.setBoatJoystick(0, { originX: pos.x, originY: pos.y, knobDx: 0 });
   } else if (sim.phase === 'SINKING') {
-    // Ready for 1:1 relative horizontal drag
+    // 1:1 relative horizontal drag
   } else {
     sim.pressAction();
   }
@@ -252,7 +472,6 @@ window.addEventListener('pointermove', (e) => {
   const { scaleX } = clientToCanvasPos(e.clientX, e.clientY);
 
   if (sim.phase === 'IDLE' || sim.phase === 'RESULT') {
-    // Analog floating horizontal joystick: 8px deadzone, 68px CSS drag = full speed!
     const dead = 7;
     const maxCss = 68;
     const absDx = Math.abs(totalDx);
@@ -266,7 +485,6 @@ window.addEventListener('pointermove', (e) => {
       knobDx: Math.max(-86, Math.min(86, totalDx * scaleX)),
     });
   } else if (sim.phase === 'SINKING') {
-    // Direct 1:1 responsive hook dodge steering!
     sim.nudgeHookX(stepDx * scaleX * 1.35);
   }
 });
@@ -290,7 +508,7 @@ window.addEventListener('pointercancel', (e) => {
   onPrimaryUp(e);
 });
 
-// Keyboard support: Space = Cast/Jig/Reel, A/D or Left/Right = Sail Boat (IDLE) or Steer Hook (SINKING)
+// Keyboard support
 const keysDown = new Set();
 function syncSteerKeys() {
   const left = keysDown.has('ArrowLeft') || keysDown.has('KeyA');
@@ -298,19 +516,25 @@ function syncSteerKeys() {
   sim.setSteerKey(left && !right ? -1 : right && !left ? 1 : 0);
 }
 
+function triggerStartSail() {
+  audio.unlock();
+  audio.playSailTransition();
+  startScreen.triggerSailOut();
+}
+
 window.addEventListener('keydown', (e) => {
   if (e.code === 'ArrowLeft' || e.code === 'KeyA' || e.code === 'ArrowRight' || e.code === 'KeyD') {
-    if (!townUI.isOpen() && startOverlay.classList.contains('hidden')) {
+    if (!isAnyModalOpen()) {
       keysDown.add(e.code);
       syncSteerKeys();
     }
   } else if (e.code === 'Space' && !e.repeat) {
     if (!startOverlay.classList.contains('hidden')) {
-      startOverlay.classList.add('hidden');
-      audio.unlock();
+      e.preventDefault();
+      triggerStartSail();
       return;
     }
-    if (!townUI.isOpen()) {
+    if (!townUI.isOpen() && !pondUI.isOpen()) {
       e.preventDefault();
       sim.pressAction();
     }
@@ -340,18 +564,19 @@ btnSubLeft.addEventListener('click', () => {
 
 btnTown.addEventListener('click', () => {
   if (sim.phase === 'FIGHT') {
-    showToast('正与大鱼角力，先分出胜负再回镇！');
+    showToast('正与大鱼角力，先分出胜负再回镇');
     return;
   }
   sim.cancelCast();
   sm.returnToTown({ forcedBySnap: false });
-  showToast('已平安返抵青溪古镇，耐久已修整，居民闲聊已刷新！');
-  townUI.openTown('shops');
+  showToast('已平安返抵青溪古镇，鱼线耐久已修整');
+  townUI.openTown('scene');
 });
 
 btnMute.addEventListener('click', () => {
   audio.unlock();
   sm.toggleMute();
+  audio.syncMuteState();
   updateHud();
 });
 
@@ -368,19 +593,31 @@ if (IS_DEBUG_MODE && btnDebug) {
 if (elWeather) {
   elWeather.addEventListener('click', () => {
     if (sim.weather) {
-      showToast(`${sim.weather.icon} 当前【${sim.weather.name}】：${sim.weather.hint}`);
+      showToast(`当前【${sim.weather.name}】：${sim.weather.hint}`);
     }
   });
 }
 
 btnStart.addEventListener('click', () => {
+  triggerStartSail();
+});
+
+btnStartCodex?.addEventListener('click', () => {
   audio.unlock();
-  startOverlay.classList.add('hidden');
-  audio.playJig();
+  startScreen.finishClose();
+  townUI.openTown('codex');
+});
+
+btnStartSave?.addEventListener('click', () => {
+  audio.unlock();
+  townUI.openSavePanel();
 });
 
 sm.subscribe(() => {
   updateHud();
+  if (pondUI.isOpen()) {
+    pondUI.syncFromState();
+  }
 });
 
 // ---- Main Loop ----
@@ -388,11 +625,14 @@ let lastTs = performance.now();
 function loop(ts) {
   const dt = (ts - lastTs) / 1000;
   lastTs = ts;
+  perfProfile.sampleFrame(dt);
 
-  if (!townUI.isOpen()) {
+  if (!townUI.isOpen() && !pondUI.isOpen() && startOverlay.classList.contains('hidden')) {
     sim.update(dt);
   }
-  renderer.render();
+  if (!pondUI.isOpen()) {
+    renderer.render();
+  }
   updateActionButtons();
   requestAnimationFrame(loop);
 }
@@ -408,8 +648,17 @@ window.__omGame = {
     boatX: sim.boatX,
     cameraX: sim.cameraX,
     hotspotX: sim.hotspot.x,
+    weather: sim.weather?.id,
+    leviathanActive: Boolean(sim.leviathanPass),
+    perfTier: perfProfile.tier,
     state: sm.state,
   }),
+  triggerLeviathan: () => sim.triggerLeviathanPass(),
+  openTownScene: () => townUI.openTown('scene'),
+  openPond: () => {
+    townUI.closeTown();
+    pondUI.open();
+  },
   runSelfTests: () => {
     const checks = {};
 
@@ -435,16 +684,31 @@ window.__omGame = {
 
     const sampleFish = getFishById('qingxi_carp');
     const caught = testSm.addCatch(sampleFish, 2.5, 9);
+    const caughtRecord = testSm.addCatch(sampleFish, 3.8, 9);
     const moveRes = testSm.moveToStorage(caught.catchItem.uid);
     const backRes = testSm.moveToBackpack(caught.catchItem.uid);
     const sellRes = testSm.sellCatch(caught.catchItem.uid, 'backpack');
     checks.backpackAndStorageFlow = {
-      pass: Boolean(caught.storedInBackpack && moveRes.ok && backRes.ok && sellRes.ok && sellRes.earned > 0),
-      detail: `earned=${sellRes.earned}`,
+      pass: Boolean(
+        caught.isNewSpecies &&
+          caughtRecord.isRecordBreak &&
+          caught.storedInBackpack &&
+          moveRes.ok &&
+          backRes.ok &&
+          sellRes.ok &&
+          sellRes.earned > 0
+      ),
+      detail: `earned=${sellRes.earned}, newSp=${caught.isNewSpecies}, recBreak=${caughtRecord.isRecordBreak}`,
     };
 
     const noopAudio = {
       unlock() {},
+      syncMuteState() {},
+      setWeatherAmbience() {},
+      setSceneMode() {},
+      playLeviathanPass() {},
+      playSailTransition() {},
+      playSealStamp() {},
       playCast() {},
       playJig() {},
       playBite() {},
@@ -467,7 +731,7 @@ window.__omGame = {
     const movedBoatOk = testSim.boatX > startBoatX + 40;
     testSim.setSteerKey(0);
 
-    testSim.swimmers = []; // Keep deterministic steering test isolated from random bites
+    testSim.swimmers = [];
     testSim.castLine();
     const castX = testSim.hookX;
     testSim.setSteerKey(-1);
@@ -475,13 +739,22 @@ window.__omGame = {
     const steeredHookOk = testSim.phase === 'SINKING' && testSim.hookX < castX - 20;
     testSim.setSteerKey(0);
 
-    testSim.pressAction(); // hover
+    testSim.pressAction();
     const hoverOk = testSim.phase === 'HOVERING';
     testSim.cancelCast();
 
     checks.panoramicBoatAndHookSteer = {
       pass: movedBoatOk && steeredHookOk && hoverOk && testSim.phase === 'IDLE',
       detail: `boatMoved=${movedBoatOk}, hookSteered=${steeredHookOk}, hover=${hoverOk}`,
+    };
+
+    // 巨物掠过与小鱼惊散验证
+    testSim.populateWater();
+    testSim.triggerLeviathanPass();
+    const spookedCount = testSim.swimmers.filter((sw) => sw.spooked > 0 && sw.fleeDir !== 0).length;
+    checks.leviathanAndScatter = {
+      pass: Boolean(testSim.leviathanPass && spookedCount > 0),
+      detail: `spooked=${spookedCount}`,
     };
 
     checks.noNaNPhysics = {
@@ -542,6 +815,222 @@ window.__omGame = {
         return Boolean(limit > 14 && limit < 18 && escapedByTimeout);
       })(),
       detail: 'secret-hidden-timeout-escape',
+    };
+
+    checks.pondDataSafetyAndUnlocks = {
+      pass: (() => {
+        const psm = new GameStateManager({ persist: false });
+        // 1. 捕获 4 尾鱼（含同种不同重量：2 尾白鲦 + 1 尾青鲤 + 1 尾鳜鱼）
+        const f1 = psm.addCatch(getFishById('silver_minnow'), 0.35, 3).catchItem;
+        const f2 = psm.addCatch(getFishById('silver_minnow'), 0.78, 4).catchItem;
+        const f3 = psm.addCatch(getFishById('qingxi_carp'), 2.8, 8).catchItem;
+        const f4 = psm.addCatch(getFishById('mandarin_fish'), 3.6, 12).catchItem;
+        const uniqueIds = new Set([f1.instanceId, f2.instanceId, f3.instanceId, f4.instanceId]).size === 4;
+
+        // 2. 首次入池解锁荷花 + 连续点击同一条鱼防重
+        const put1 = psm.moveFishToPond(f1.instanceId, 'backpack');
+        const doubleClick = psm.moveFishToPond(f1.instanceId, 'backpack');
+        const lotusUnlocked = put1.ok && put1.newlyUnlockedDecors.includes('pond_lotus') && !doubleClick.ok;
+
+        // 3. 放入第 2、3 尾（3 种不同鱼）解锁石灯，第 4 尾满池拒绝且不替换
+        const put3 = psm.moveFishToPond(f3.instanceId, 'backpack');
+        const put4 = psm.moveFishToPond(f4.instanceId, 'backpack');
+        const lampUnlocked = put3.ok && put4.ok && put4.newlyUnlockedDecors.includes('pond_lamp');
+        const putFull = psm.moveFishToPond(f2.instanceId, 'backpack');
+        const fullRejected = !putFull.ok && putFull.code === 'POND_FULL' && psm.state.pond.fishes.length === 3;
+
+        // 4. 改昵称 + 保护隔离：一键售出背包与交付任务绝不影响鱼池中的鱼
+        const ren = psm.renamePondFish(f1.instanceId, '小白');
+        const sellAll = psm.sellAllBackpack(); // 卖出背包中剩余的 f2
+        const pondIntactAfterSell =
+          sellAll.ok && psm.state.pond.fishes.length === 3 && psm.state.pond.fishes[0].nickname === '小白';
+        const questIgnoresPond = !psm.hasFishOwned('qingxi_carp'); // qingxi_carp 只在鱼池，不在背包/背箱
+
+        // 5. 满箱拒绝移回
+        const stCap = psm.getStorageGear().capacity;
+        for (let i = 0; i < stCap; i++) {
+          psm.state.storage.push({
+            uid: 9000 + i,
+            instanceId: `dummy_st_${i}`,
+            fishId: 'silver_minnow',
+            weight: 0.4,
+            price: 10,
+            stars: 1,
+            caughtAt: Date.now(),
+            caughtWaterId: 'qingxi',
+            variant: 'normal',
+            nickname: '',
+          });
+        }
+        const fullBack = psm.moveFishFromPond(f1.instanceId, 'storage');
+        const storageFullBlocked = !fullBack.ok && fullBack.code === 'STORAGE_FULL';
+        psm.state.storage = [];
+        const moveBackOk = psm.moveFishFromPond(f1.instanceId, 'storage').ok && psm.state.pond.fishes.length === 2;
+
+        // 6. 旧档迁移初始化空池 + 导出导入含重复 instanceId 自动去重
+        const exported = psm.exportSaveJson();
+        const parsed = JSON.parse(exported);
+        // 故意往 backpack 塞入一条与 pond 重复的 instanceId 模拟脏数据
+        parsed.data.backpack.push({ ...parsed.data.pond.fishes[0] });
+        const imp = psm.importSaveJson(JSON.stringify(parsed));
+        const allIids = [
+          ...psm.state.backpack,
+          ...psm.state.storage,
+          ...psm.state.pond.fishes,
+        ].map((x) => x.instanceId);
+        const dedupedOk = imp.ok && allIids.length === new Set(allIids).size;
+
+        const legacyImp = psm.importSaveJson(JSON.stringify({ gold: 120, backpack: [{ uid: 1, fishId: 'qingxi_carp', weight: 2.1, price: 30, stars: 2 }] }));
+        const legacyMigratedOk =
+          legacyImp.ok &&
+          Array.isArray(psm.state.pond.fishes) &&
+          psm.state.pond.fishes.length === 0 &&
+          Boolean(psm.state.backpack[0]?.instanceId) &&
+          psm.state.backpack[0]?.variant === 'normal';
+
+        return Boolean(
+          uniqueIds &&
+            lotusUnlocked &&
+            lampUnlocked &&
+            fullRejected &&
+            ren.ok &&
+            pondIntactAfterSell &&
+            questIgnoresPond &&
+            storageFullBlocked &&
+            moveBackOk &&
+            dedupedOk &&
+            legacyMigratedOk
+        );
+      })(),
+      detail: 'uniqueId + atomicMove + fullGuard + sell/questIsolation + lotus/lampUnlock + legacyMigration',
+    };
+
+    checks.variantSystemAndProtection = {
+      pass: (() => {
+        // 1. 万分位概率分布精确校验 (9300 / 400 / 200 / 80 / 20)
+        const dist = {};
+        for (let n = 0; n < 10000; n++) {
+          const k = pickVariant(n / 10000);
+          dist[k] = (dist[k] || 0) + 1;
+        }
+        const distExact =
+          dist.normal === 9300 &&
+          dist.ink === 400 &&
+          dist.gold === 200 &&
+          dist.moon === 80 &&
+          dist.dragon === 20;
+
+        // 2. 确定性注入 0.94 / 0.98 / 0.995 / 0.999 覆盖四种异变 + 修正器接口预留校验
+        const picksExact =
+          pickVariant(0.5) === 'normal' &&
+          pickVariant(0.94) === 'ink' &&
+          pickVariant(0.98) === 'gold' &&
+          pickVariant(0.995) === 'moon' &&
+          pickVariant(0.999) === 'dragon';
+        const modWeights = resolveVariantWeights({ customMultipliers: { moon: 2 } });
+        const modifierWorks = Math.abs(modWeights.moon - 0.016) < 1e-6;
+
+        // 3. 专属鲤鱼皮肤解析 & 非鲤鱼/异常键严格返回 null
+        const koiHit = Boolean(resolveExclusiveSkin('qingxi_carp', 'ink') && resolveExclusiveSkin('crimson_koi', 'dragon'));
+        const nonKoiNull =
+          resolveExclusiveSkin('silver_minnow', 'ink') === null &&
+          resolveExclusiveSkin('qingxi_carp', 'normal') === null &&
+          resolveExclusiveSkin('qingxi_carp', 'constructor') === null;
+
+        // 4. 仅创建时抽取一次，搏鱼/结算/转仓/重载/导入导出绝不重抽
+        const vsm = new GameStateManager({ persist: false });
+        const vsim = new FishingSimulation(vsm, noopAudio);
+        const carpSp = getFishById('qingxi_carp');
+        const sw = vsim.makeSwimmer(carpSp, true, 'dragon');
+        vsim.activeSwimmer = sw;
+        vsim.biteElapsed = 0.3;
+        vsim.startFight();
+        const keptInFight = vsim.fightVariant === 'dragon';
+        vsim.completeCatch();
+        const caughtItem = vsm.state.backpack[0];
+        const keptAfterCatch = caughtItem?.variant === 'dragon' && caughtItem?.protected === true;
+
+        // 5. 异珍录首次记录 + 异变自动保护（跳过一键出售、拒绝单卖、拒绝悬赏扣除、拒绝误赠）
+        const vKey = getVariantCodexKey('qingxi_carp', 'dragon');
+        const recAfterCatch = vsm.state.variantCodex[vKey];
+        const recordedOnce = Boolean(recAfterCatch && recAfterCatch.count === 1);
+
+        // 再捕一条普通青鲤对比售价不变（经济平衡）
+        const normalOut = vsm.addCatch(carpSp, caughtItem.weight, 5, 'normal');
+        const samePriceBalance = normalOut.catchItem.price === caughtItem.price;
+
+        // 一键售出鱼护：应卖出普通青鲤，自动保留受保护的龙纹青鲤
+        const sellAllRes = vsm.sellAllBackpack();
+        const autoProtectedOnSellAll =
+          sellAllRes.ok &&
+          sellAllRes.count === 1 &&
+          sellAllRes.skippedProtected === 1 &&
+          vsm.state.backpack.length === 1 &&
+          vsm.state.backpack[0].instanceId === caughtItem.instanceId;
+
+        // 单卖、赠鱼、悬赏均阻止受保护异变鱼
+        const blockSingleSell = !vsm.sellCatch(caughtItem.uid, 'backpack').ok;
+        const blockGift = !vsm.giftFishToNpc('laolu', caughtItem.uid, 'backpack').ok;
+        const blockQuest = !vsm.hasFishOwned('qingxi_carp');
+
+        // 转仓到背箱与鱼池：variant 保持不变，且异珍录不重复累计
+        const toPond = vsm.moveFishToPond(caughtItem.instanceId, 'backpack');
+        const notRecountedOnMove = vsm.state.variantCodex[vKey]?.count === 1 && vsm.isVariantInPond('qingxi_carp', 'dragon');
+
+        // 6. 石灯解锁：同一鱼种不同异变（3 条不同色青鲤）绝不重复计数解锁石灯！
+        const inkCarp = vsm.addCatch(carpSp, 2.2, 5, 'ink').catchItem;
+        const goldCarp = vsm.addCatch(carpSp, 2.5, 5, 'gold').catchItem;
+        vsm.moveFishToPond(inkCarp.instanceId, 'backpack');
+        vsm.moveFishToPond(goldCarp.instanceId, 'backpack');
+        const lampNotUnlockedBySameSpecies =
+          vsm.state.pond.fishes.length === 3 && !vsm.state.pond.unlockedDecors.pond_lamp;
+
+        // 7. 解除保护后可售出，且售出后异珍录永久保留
+        const moonCarp = vsm.addCatch(carpSp, 2.6, 5, 'moon').catchItem;
+        const moonKey = getVariantCodexKey('qingxi_carp', 'moon');
+        const unprot = vsm.toggleFishProtection(moonCarp.instanceId);
+        const soldAfterUnprot = vsm.sellCatch(moonCarp.uid, 'backpack').ok;
+        const codexKeptAfterSell = Boolean(vsm.state.variantCodex[moonKey]?.count === 1);
+
+        // 8. 导出导入保留 variant 与 variantCodex，且专属素材失败时优雅回退程序化缓存
+        const roundtrip = vsm.importSaveJson(vsm.exportSaveJson());
+        const roundtripOk =
+          roundtrip.ok &&
+          vsm.state.pond.fishes.every((f) => ['dragon', 'ink', 'gold'].includes(f.variant)) &&
+          Boolean(vsm.state.variantCodex[moonKey]);
+
+        _setVariantAssetFailedForTest('ink', true);
+        const fallbackCheck = (() => {
+          const asset = getVariantFishAsset('qingxi_carp', 'ink');
+          return !asset || asset.isExclusive === false;
+        })();
+        _setVariantAssetFailedForTest('ink', false);
+
+        return Boolean(
+          distExact &&
+            picksExact &&
+            modifierWorks &&
+            koiHit &&
+            nonKoiNull &&
+            keptInFight &&
+            keptAfterCatch &&
+            recordedOnce &&
+            samePriceBalance &&
+            autoProtectedOnSellAll &&
+            blockSingleSell &&
+            blockGift &&
+            blockQuest &&
+            toPond.ok &&
+            notRecountedOnMove &&
+            lampNotUnlockedBySameSpecies &&
+            unprot.ok &&
+            soldAfterUnprot &&
+            codexKeptAfterSell &&
+            roundtripOk &&
+            fallbackCheck
+        );
+      })(),
+      detail: '10k-dist + 4-variants + exclusive/fallback + autoProtect + permanentCodex + lampSameSpeciesGuard',
     };
 
     return checks;

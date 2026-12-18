@@ -21,14 +21,16 @@ export function getDiscountedPrice(basePrice, affinity) {
   return Math.max(1, Math.round(basePrice * (1 - current.discount)));
 }
 
+import { ART_ASSETS } from './artAssets.js';
+
 export const NPCS = [
   {
     id: 'laolu',
     name: '老鲁',
     shopName: '鲁氏渔具铺',
     role: '钓竿 · 随身背包',
-    avatar: '🧔🏻',
-    portrait: './assets/npcs/laolu.webp',
+    avatar: '鲁',
+    portrait: ART_ASSETS.npcs.laolu,
     accent: '#c88a4b',
     favoriteFishIds: [
       'ink_catfish',
@@ -59,8 +61,8 @@ export const NPCS = [
     name: '林娘',
     shopName: '灵饵茶铺',
     role: '鱼饵 · 鲜鱼收购',
-    avatar: '👩🏻‍🎨',
-    portrait: './assets/npcs/linniang.webp',
+    avatar: '林',
+    portrait: ART_ASSETS.npcs.linniang,
     accent: '#59b5a6',
     favoriteFishIds: [
       'crimson_koi',
@@ -93,8 +95,8 @@ export const NPCS = [
     name: '阿木',
     shopName: '沧澜船坊',
     role: '船只 · 镇上存储箱',
-    avatar: '👨🏻‍🔧',
-    portrait: './assets/npcs/amu.webp',
+    avatar: '木',
+    portrait: ART_ASSETS.npcs.amu,
     accent: '#7a8fc7',
     favoriteFishIds: [
       'golden_dragon_carp',

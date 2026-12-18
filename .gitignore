@@ -4,6 +4,11 @@ Thumbs.db
 .env
 .env.*
 assets_raw/
+art/
+art_v2/
+art_v3/
+*.zip
+new-feature-design.md
 __pycache__/
 *.pyc
 node_modules/

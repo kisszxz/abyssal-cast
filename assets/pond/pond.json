@@ -1,0 +1,25 @@
+{
+  "background": "./assets/pond/qingxi-pond.webp",
+  "fishCenter": [0.16, 0.32, 0.84, 0.81],
+  "maxFishWidth": 0.22,
+  "layers": [
+    {
+      "id": "river_grass",
+      "src": "./assets/pond/river-grass.webp",
+      "pos": [0.12, 0.965, 0.36],
+      "opacity": 0.45
+    },
+    {
+      "id": "pond_lotus",
+      "src": "./assets/pond/pond-lotus.webp",
+      "pos": [0.82, 0.37, 0.24],
+      "opacity": 1
+    },
+    {
+      "id": "pond_lamp",
+      "src": "./assets/pond/pond-lamp.webp",
+      "pos": [0.92, 1.01, 0.37],
+      "opacity": 1
+    }
+  ]
+}
