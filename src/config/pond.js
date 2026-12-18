@@ -14,6 +14,7 @@ export const POND_TIERS = [
     name: '荷风石池',
     capacity: 5,
     upgradePrice: 680,
+    reserved: true, // 后续 C2/C3 开放扩容
     desc: '引山泉入池、砌青石护岸，可容 5 尾游鱼。',
   },
   {
@@ -21,6 +22,7 @@ export const POND_TIERS = [
     name: '澄心玉池',
     capacity: 8,
     upgradePrice: 1980,
+    reserved: true,
     desc: '清波映亭、宽阔深邃，可放养 8 尾山海灵鱼。',
   },
   {
@@ -28,6 +30,7 @@ export const POND_TIERS = [
     name: '山海水府',
     capacity: 12,
     upgradePrice: 5200,
+    reserved: true,
     desc: '传说级庭院水府，足以容纳 12 尾巨兽与异变奇珍。',
   },
 ];
