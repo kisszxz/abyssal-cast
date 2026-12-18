@@ -534,13 +534,30 @@ export class PondUIController {
             })
             .join('');
 
+    const nextTier = this.sm.getNextPondTierInfo();
+    const curGold = this.sm.state.gold;
+    let tierActionHtml = `<span class="qx-max-stamp">满阶 Lv.${tier.level}</span>`;
+    let nextDescHtml = '';
+    if (nextTier) {
+      const canAfford = curGold >= nextTier.upgradePrice;
+      const shortage = nextTier.upgradePrice - curGold;
+      nextDescHtml = `<div class="shop-item-desc" style="margin-top:4px;color:#24665A;">下阶【${nextTier.name}】：容鱼 ${cap} → ${nextTier.capacity} 尾（当前 ${curGold} 文）</div>`;
+      tierActionHtml = `
+        <button class="${canAfford ? 'qx-btn-jade' : 'qx-btn-outline is-short'}" id="btn-pond-upgrade" style="min-height:40px;min-width:84px;padding:4px 10px;font-size:13px;">
+          <span>拓建 ${nextTier.upgradePrice} 文</span>
+          ${!canAfford ? `<small>尚缺 ${shortage} 文</small>` : ''}
+        </button>
+      `;
+    }
+
     this.elDrawerBody.innerHTML = `
       <div class="pond-tier-card">
-        <div>
-          <div class="shop-item-name">${tier.name}（${pond.fishes.length}/${cap} 尾）</div>
-          <div class="shop-item-desc">${tier.desc}${isFull ? ' 池位已满，请先移回一尾至背箱。' : ''}</div>
+        <div style="flex:1;min-width:0;">
+          <div class="shop-item-name">${tier.name}（${pond.fishes.length}/${cap} 尾） <span class="qx-meta-muted">Lv.${tier.level}/3</span></div>
+          <div class="shop-item-desc">${tier.desc}${isFull ? ' 池位已满，可拓建鱼池或移回一尾至背箱。' : ''}</div>
+          ${nextDescHtml}
         </div>
-        <span class="owned-tag">Lv.${tier.level}</span>
+        ${tierActionHtml}
       </div>
 
       <div class="shop-section-title">池中游鱼</div>
@@ -552,6 +569,17 @@ export class PondUIController {
       <div class="shop-section-title" style="margin-top:12px;">庭院景致</div>
       <div class="fish-list">${decorChips}</div>
     `;
+
+    document.getElementById('btn-pond-upgrade')?.addEventListener('click', () => {
+      const res = this.sm.upgradePond();
+      if (res.ok) {
+        this.audio.playCatchFanfare(true);
+        this.callbacks.onToast?.(res.msg);
+        this.syncFromState();
+      } else {
+        this.callbacks.onToast?.(res.msg);
+      }
+    });
 
     this.elDrawerBody.querySelectorAll('[data-focus-pond]').forEach((btn) => {
       btn.addEventListener('click', () => {

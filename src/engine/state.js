@@ -2,7 +2,7 @@ import { RODS, BOATS, BACKPACKS, STORAGE_BOXES, BAITS, getBaitById } from '../co
 import { NPCS, getAffinityTier, getDiscountedPrice, getNpcById } from '../config/npcs.js';
 import { WATERS, getWaterById } from '../config/waters.js';
 import { getFishById } from '../config/fish.js';
-import { getPondTier } from '../config/pond.js';
+import { POND_TIERS, getPondTier } from '../config/pond.js';
 import { isSpecialVariant, normalizeVariant, getVariantCodexKey } from '../config/variants.js';
 import { LUHUA_LEGEND_CONFIG } from '../config/luhua.js';
 import {
@@ -960,8 +960,44 @@ export class GameStateManager {
     return getPondTier(this.ensurePondState().level);
   }
 
+  getNextPondTierInfo() {
+    const nextLv = (this.ensurePondState().level || 0) + 1;
+    return POND_TIERS[nextLv] || null;
+  }
+
   getPondCapacity() {
     return this.getPondTierInfo().capacity;
+  }
+
+  /** 拓建青溪别院鱼池（Lv.0 青溪小池 3尾 -> Lv.1 荷风石池 5尾 -> Lv.2 澄心玉池 8尾 -> Lv.3 山海水府 12尾） */
+  upgradePond() {
+    const pond = this.ensurePondState();
+    const nextTier = POND_TIERS[(pond.level || 0) + 1];
+    if (!nextTier) {
+      return { ok: false, msg: '青溪别院已拓建至满阶【山海水府】（12 尾）。' };
+    }
+    const price = nextTier.upgradePrice;
+    if (this.state.gold < price) {
+      return {
+        ok: false,
+        msg: `铜钱不足，拓建【${nextTier.name}】需 ${price} 文（尚缺 ${price - this.state.gold} 文）。`,
+      };
+    }
+
+    const prevGold = this.state.gold;
+    const prevLevel = pond.level;
+    this.state.gold -= price;
+    pond.level = nextTier.level;
+    const commit = this.commitOrRollback(() => {
+      this.state.gold = prevGold;
+      pond.level = prevLevel;
+    });
+    if (!commit.ok) return commit;
+    return {
+      ok: true,
+      tier: nextTier,
+      msg: `别院已拓建为【${nextTier.name}】，容鱼升至 ${nextTier.capacity} 尾！`,
+    };
   }
 
   matchFishItem(item, idOrUid) {

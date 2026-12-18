@@ -1206,8 +1206,12 @@ export class TownUIController {
         <div class="qx-sub-scroll">
           <div class="qx-pond-entry-bar">
             <div>
-              <div class="qx-ledger-name">青溪别院 · 活水鱼池（${pond.fishes.length} / ${pondCap} 尾）</div>
-              <div class="qx-ledger-desc">池中游鱼受保护，不参与一键售卖、赠鱼与悬赏扣除。</div>
+              <div class="qx-ledger-name">青溪别院 · ${this.sm.getPondTierInfo().name}（${pond.fishes.length} / ${pondCap} 尾）</div>
+              <div class="qx-ledger-desc">${
+                this.sm.getNextPondTierInfo()
+                  ? `池中游鱼受保护，不参与售卖/赠鱼；入园可拓建至 ${this.sm.getNextPondTierInfo().capacity} 尾。`
+                  : '已拓建至满阶【山海水府】，池中游鱼永久受保护。'
+              }</div>
             </div>
             <button class="qx-btn-jade sm" id="btn-enter-pond-from-bags">入园观鱼</button>
           </div>
