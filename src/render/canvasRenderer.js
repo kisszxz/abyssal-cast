@@ -14,6 +14,12 @@ import { perfProfile } from '../engine/perf.js';
 import { drawRealisticFish } from './fishArtist.js';
 import { drawVariantSwimEffects, drawVariantRevealStage } from './variantFX.js';
 import {
+  computeWeedBands,
+  drawWeedBandCached,
+  drawBankPondweeds,
+  drawWeedSnagDebris,
+} from './luhuaWeed.js';
+import {
   preloadEssentialAssets,
   getBoatAsset,
   getWaterAsset,
@@ -96,6 +102,10 @@ export class CanvasRenderer {
 
     // 3b. 水域专属水下背景层（芦花倒垂根须裁剪在水下、右下沉木画在鱼群后方绝不遮领主）
     this.drawWaterSceneLayers(ctx, water, 'underwater_back', t, camX);
+    // 3c. 芦花幽泽岸边稀疏水草装饰（低对比度，位于鱼群与钩线后方，不参与挂草碰撞）
+    if (water.id === 'luhua') {
+      drawBankPondweeds(ctx, STAGE_W, WATER_SURFACE_Y, STAGE_H - WATER_SURFACE_Y, t);
+    }
 
     // 4. 远/中景水下悬浮颗粒
     this.drawUnderwaterDust(ctx, water, t, camX);
@@ -823,29 +833,25 @@ export class CanvasRenderer {
     const maxD = water.maxDepth;
     const uwCfg = getUnderwaterConfig(water.id);
 
-    // 芦花幽泽：缠草带与自然缺口
+    // 芦花幽泽：动态水下缠草带（彻底移除矩形色块与等距直线；严格复用真实 weedGaps/weedZone 碰撞范围）
     if (mech.hasWeeds && mech.weedZone) {
       const wy1 = depthToY(mech.weedZone.minM, maxD);
       const wy2 = depthToY(mech.weedZone.maxM, maxD);
+      const bandH = wy2 - wy1;
+      const camX = this.sim.cameraX;
+      const bands = computeWeedBands(WORLD_W, this.sim.weedGaps, 88);
+      const hookX = this.sim.hookX;
+
       ctx.save();
-      for (let wx = 32; wx < WORLD_W - 20; wx += 44) {
-        const inGap = this.sim.weedGaps.some((gx) => Math.abs(wx - gx) < 88);
-        if (inGap) continue;
-        ctx.fillStyle = 'rgba(20, 52, 38, 0.3)';
-        ctx.fillRect(wx - 22, wy1, 44, wy2 - wy1);
-        ctx.strokeStyle = 'rgba(98, 172, 122, 0.62)';
-        ctx.lineWidth = 4.4;
-        ctx.beginPath();
-        ctx.moveTo(wx, wy2 + 12);
-        const sway = Math.sin(t * 1.8 + wx * 0.04) * 16;
-        ctx.quadraticCurveTo(wx + sway, (wy1 + wy2) / 2, wx - sway * 0.5, wy1 - 8);
-        ctx.stroke();
-        ctx.strokeStyle = 'rgba(130, 200, 148, 0.38)';
-        ctx.lineWidth = 2.2;
-        ctx.beginPath();
-        ctx.moveTo(wx + 10, wy2 + 10);
-        ctx.quadraticCurveTo(wx + 10 - sway * 0.7, (wy1 + wy2) / 2 + 8, wx + 14 + sway * 0.4, wy1 + 4);
-        ctx.stroke();
+      for (const band of bands) {
+        // 视口裁剪，同时保留屏幕边缘下一片露出的部分
+        if (band.x + band.w < camX - 48 || band.x > camX + STAGE_W + 48) continue;
+        const isHitBand = Boolean(this.sim.weedTangled && hookX >= band.x && hookX <= band.x + band.w);
+        const hitLocalU = isHitBand ? ((hookX - band.x) / Math.max(1, band.w)) * 500 : null;
+        drawWeedBandCached(ctx, band, wy1, bandH, t, {
+          active: isHitBand,
+          hitLocalU,
+        });
       }
       ctx.restore();
     }
@@ -1166,6 +1172,9 @@ export class CanvasRenderer {
     let rodBaseY = -30;
 
     const boatAsset = getBoatAsset(boat.id);
+    const wthId = this.sim.weather?.id || 'sunny';
+    const isNightish = wthId === 'night' || wthId === 'dusk';
+
     if (boatAsset) {
       const { img, meta } = boatAsset;
       const drawW = meta.drawW || 280;
@@ -1173,7 +1182,12 @@ export class CanvasRenderer {
       const x0 = -drawW * 0.48;
       const y0 = -drawH * (meta.waterlineV ?? 0.84);
 
-      if (meta.lantern) {
+      // 乌篷灵舟水线下短碎倒影（船体暗影波纹 + 船头灯笼与蓬窗暖光碎影）
+      if (meta.needsIndependentAngler) {
+        this.drawBoatWaterReflection(ctx, x0, y0, drawW, drawH, meta, t, wthId);
+      }
+
+      if (meta.lantern && !meta.lantern.builtIn) {
         const lx = x0 + meta.lantern.center.u * drawW;
         const ly = y0 + meta.lantern.center.v * drawH;
         const pulse = 0.82 + 0.18 * Math.sin(t * (this.sim.leviathanPass ? 7.5 : 3.8));
@@ -1201,7 +1215,43 @@ export class CanvasRenderer {
         }
       }
 
+      // 绘制船体精灵
       ctx.drawImage(img, x0, y0, drawW, drawH);
+
+      // 乌篷灵舟星夜局部暖光（船头自带灯笼 0.954,0.36 + 船篷暖窗，绝不重复画第二盏灯）
+      if (meta.lantern && meta.lantern.builtIn) {
+        const lx = x0 + meta.lantern.center.u * drawW;
+        const ly = y0 + meta.lantern.center.v * drawH;
+        const pulse = perfProfile.reducedMotion
+          ? 0.92
+          : 0.86 + 0.14 * Math.sin(t * (this.sim.leviathanPass ? 7.2 : 3.2));
+        const nightBoost = wthId === 'night' ? 1.38 : wthId === 'dusk' ? 1.12 : 0.62;
+        const rad = (wthId === 'night' ? 54 : 38) * pulse;
+        ctx.save();
+        ctx.globalCompositeOperation = 'screen';
+        const halo = ctx.createRadialGradient(lx, ly, 2, lx, ly, rad);
+        halo.addColorStop(0, `rgba(255, 224, 152, ${(0.56 * nightBoost).toFixed(3)})`);
+        halo.addColorStop(0.45, `rgba(255, 148, 72, ${(0.28 * nightBoost).toFixed(3)})`);
+        halo.addColorStop(1, 'rgba(255, 128, 56, 0)');
+        ctx.fillStyle = halo;
+        ctx.beginPath();
+        ctx.arc(lx, ly, rad, 0, Math.PI * 2);
+        ctx.fill();
+
+        if (meta.cabinGlow) {
+          const cx = x0 + meta.cabinGlow.u * drawW;
+          const cy = y0 + meta.cabinGlow.v * drawH;
+          const cr = (isNightish ? 36 : 24) * pulse;
+          const cg = ctx.createRadialGradient(cx, cy, 2, cx, cy, cr);
+          cg.addColorStop(0, `rgba(255, 206, 122, ${(0.34 * nightBoost).toFixed(3)})`);
+          cg.addColorStop(1, 'rgba(255, 168, 86, 0)');
+          ctx.fillStyle = cg;
+          ctx.beginPath();
+          ctx.arc(cx, cy, cr, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        ctx.restore();
+      }
 
       const kissGrad = ctx.createLinearGradient(0, -2, 0, 14);
       kissGrad.addColorStop(0, 'rgba(235, 248, 244, 0.34)');
@@ -1211,8 +1261,17 @@ export class CanvasRenderer {
       ctx.ellipse(6, 4, drawW * 0.44, 6, 0, 0, Math.PI * 2);
       ctx.fill();
 
-      rodBaseX = x0 + (meta.rodMount?.u ?? 0.46) * drawW;
-      rodBaseY = y0 + (meta.rodMount?.v ?? 0.54) * drawH;
+      // 独立国风钓手（仅用于无内置人物的乌篷灵舟 wupeng.webp，校准手腕与竿根）
+      if (meta.needsIndependentAngler) {
+        const seatX = x0 + (meta.seatAnchor?.u ?? 0.565) * drawW;
+        const seatY = y0 + (meta.seatAnchor?.v ?? 0.68) * drawH;
+        const wrist = this.drawIndependentAngler(ctx, seatX, seatY, t, this.sim.phase, this.sim.fightTension);
+        rodBaseX = wrist.x;
+        rodBaseY = wrist.y;
+      } else {
+        rodBaseX = x0 + (meta.rodMount?.u ?? 0.46) * drawW;
+        rodBaseY = y0 + (meta.rodMount?.v ?? 0.54) * drawH;
+      }
     } else {
       ctx.fillStyle = boatLevel === 0 ? '#5c4632' : '#2d2420';
       ctx.beginPath();
@@ -1239,7 +1298,7 @@ export class CanvasRenderer {
       ctx.fill();
     }
 
-    // 实时动态弯曲鱼竿（搏鱼 UI 已彻底移开，全程无遮挡展示弯竿张力！）
+    // 实时动态弯曲鱼竿（优先保证弯竿清晰可见，竿尖始终前伸避开船头灯笼与灯钩）
     const bend =
       this.sim.phase === 'FIGHT'
         ? 24 + (this.sim.fightTension / 100) * 62
@@ -1247,15 +1306,25 @@ export class CanvasRenderer {
           ? 30
           : 6;
 
-    const rodTipLocalX = Math.max(148, rodBaseX + 104) - bend * 0.42;
-    const rodTipLocalY = Math.min(-104, rodBaseY - 76) + bend * 1.18;
+    const minTipX = boatAsset?.meta?.needsIndependentAngler ? 168 : 148;
+    const rodTipLocalX = Math.max(minTipX, rodBaseX + 112) - bend * 0.36;
+    const rodTipLocalY = Math.min(-106, rodBaseY - 78) + bend * 1.12;
+
+    // 搏鱼高张力时在暗色星夜背景下加一层细微浅金护边，保证弯竿与灯笼交叠处依然一目了然
+    ctx.strokeStyle = 'rgba(250, 242, 223, 0.28)';
+    ctx.lineWidth = 6.2;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(rodBaseX, rodBaseY);
+    ctx.quadraticCurveTo((rodBaseX + rodTipLocalX) * 0.56, rodTipLocalY - 10, rodTipLocalX, rodTipLocalY);
+    ctx.stroke();
 
     ctx.strokeStyle = displayRod.level >= 5 ? '#f2c766' : displayRod.level >= 2 ? '#d9a452' : '#4a3520';
     ctx.lineWidth = 4;
     ctx.lineCap = 'round';
     ctx.beginPath();
     ctx.moveTo(rodBaseX, rodBaseY);
-    ctx.quadraticCurveTo((rodBaseX + rodTipLocalX) * 0.56, rodTipLocalY - 8, rodTipLocalX, rodTipLocalY);
+    ctx.quadraticCurveTo((rodBaseX + rodTipLocalX) * 0.56, rodTipLocalY - 10, rodTipLocalX, rodTipLocalY);
     ctx.stroke();
 
     this.rodTipWorldX = boatX + dir * rodTipLocalX;
@@ -1282,6 +1351,180 @@ export class CanvasRenderer {
       ctx.stroke();
       ctx.restore();
     }
+  }
+
+  /** 乌篷灵舟水线下短碎倒影（船体暗影条纹 + 船头灯笼与篷窗暖色浮光） */
+  drawBoatWaterReflection(ctx, x0, y0, drawW, drawH, meta, t, wthId) {
+    ctx.save();
+    const wave = perfProfile.reducedMotion ? 0 : t * 2.2;
+    const rows = perfProfile.lowPower ? 4 : 6;
+    // 1. 船身与乌篷水下碎影
+    for (let i = 0; i < rows; i++) {
+      const ry = 7 + i * 5.2;
+      const span = drawW * (0.42 - i * 0.045);
+      const shift = Math.sin(wave + i * 1.35) * (3 + i * 1.1);
+      const alpha = Math.max(0.05, 0.28 - i * 0.038);
+      ctx.fillStyle = `rgba(9, 24, 28, ${alpha.toFixed(3)})`;
+      ctx.beginPath();
+      ctx.roundRect(shift - span * 0.96, ry, span * 1.88, 3.2, 1.6);
+      ctx.fill();
+    }
+
+    // 2. 船头灯笼暖光碎倒影（星夜/暮霞尤为温润）
+    if (meta.lantern) {
+      const lx = x0 + meta.lantern.center.u * drawW;
+      const nightMul = wthId === 'night' ? 1.25 : wthId === 'dusk' ? 1.0 : 0.55;
+      const lRows = perfProfile.lowPower ? 3 : 5;
+      for (let i = 0; i < lRows; i++) {
+        const ry = 8 + i * 6.2;
+        const rw = 24 - i * 3.1;
+        const shift = Math.sin(wave * 1.3 + i * 1.8) * (3.5 + i * 0.9);
+        const alpha = Math.max(0.04, (0.34 - i * 0.055) * nightMul);
+        ctx.fillStyle = i % 2 === 0 ? `rgba(255, 198, 108, ${alpha.toFixed(3)})` : `rgba(235, 134, 68, ${alpha.toFixed(3)})`;
+        ctx.beginPath();
+        ctx.roundRect(lx + shift - rw * 0.5, ry, rw, 2.5, 1.2);
+        ctx.fill();
+      }
+    }
+
+    // 3. 篷窗暖光微弱水影
+    if (meta.cabinGlow && !perfProfile.lowPower) {
+      const cx = x0 + meta.cabinGlow.u * drawW;
+      const nightMul = wthId === 'night' ? 1.0 : wthId === 'dusk' ? 0.78 : 0.4;
+      for (let i = 0; i < 3; i++) {
+        const ry = 9 + i * 5.8;
+        const rw = 20 - i * 4;
+        const shift = Math.sin(wave + i * 2.1 + 0.6) * 2.8;
+        ctx.fillStyle = `rgba(255, 206, 126, ${(0.22 - i * 0.05) * nightMul})`;
+        ctx.beginPath();
+        ctx.roundRect(cx + shift - rw * 0.5, ry, rw, 2.2, 1.1);
+        ctx.fill();
+      }
+    }
+    ctx.restore();
+  }
+
+  /**
+   * 独立江南蓑衣钓手（坐于乌篷灵舟前舱木板 seatAnchor (0.565, 0.68)，返回手腕/竿根坐标）
+   */
+  drawIndependentAngler(ctx, seatX, seatY, t, phase, fightTension = 0) {
+    const isFighting = phase === 'FIGHT';
+    const leanBack = isFighting ? -0.14 - (fightTension / 100) * 0.12 : phase === 'BITE' ? -0.1 : 0;
+    const breath = perfProfile.reducedMotion ? 0 : Math.sin(t * 2.4) * 1.1;
+
+    ctx.save();
+    ctx.translate(seatX, seatY);
+
+    // 坐垫与双腿下摆（贴合船板阴影）
+    ctx.fillStyle = 'rgba(12, 24, 24, 0.34)';
+    ctx.beginPath();
+    ctx.ellipse(2, 2, 19, 5, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.fillStyle = '#1D3335';
+    ctx.beginPath();
+    ctx.moveTo(-14, 1);
+    ctx.quadraticCurveTo(2, -7, 17, 1);
+    ctx.lineTo(13, 5);
+    ctx.lineTo(-12, 5);
+    ctx.closePath();
+    ctx.fill();
+
+    // 上身与青布长衫（搏鱼时随拉力微微后仰）
+    ctx.save();
+    ctx.rotate(leanBack);
+
+    ctx.fillStyle = '#1E3C3B';
+    ctx.strokeStyle = '#0F2224';
+    ctx.lineWidth = 1.2;
+    ctx.beginPath();
+    ctx.moveTo(-11, 0);
+    ctx.quadraticCurveTo(-13, -22, -4, -31 + breath);
+    ctx.lineTo(8, -30 + breath);
+    ctx.quadraticCurveTo(13, -18, 12, 0);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    // 素色蓑衣披肩（柔和棕黄竹丝质感，呼应原画风）
+    const cloakGrad = ctx.createLinearGradient(-12, -32, 11, -10);
+    cloakGrad.addColorStop(0, '#B5945B');
+    cloakGrad.addColorStop(0.55, '#8A6B3E');
+    cloakGrad.addColorStop(1, '#5D4426');
+    ctx.fillStyle = cloakGrad;
+    ctx.beginPath();
+    ctx.moveTo(-14, -12 + breath);
+    ctx.quadraticCurveTo(-11, -28 + breath, -2, -32 + breath);
+    ctx.lineTo(8, -30 + breath);
+    ctx.quadraticCurveTo(12, -21 + breath, 10, -13 + breath);
+    ctx.quadraticCurveTo(-2, -10 + breath, -14, -12 + breath);
+    ctx.closePath();
+    ctx.fill();
+
+    // 蓑衣细纹
+    ctx.strokeStyle = 'rgba(245, 224, 176, 0.35)';
+    ctx.lineWidth = 0.8;
+    for (let s = -9; s <= 6; s += 4) {
+      ctx.beginPath();
+      ctx.moveTo(s, -28 + breath);
+      ctx.lineTo(s - 2, -14 + breath);
+      ctx.stroke();
+    }
+
+    // 侧颜与胡须剪影
+    ctx.fillStyle = '#D7B28E';
+    ctx.beginPath();
+    ctx.arc(3.5, -34 + breath, 5.2, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#3B2D24';
+    ctx.beginPath();
+    ctx.arc(7.5, -31.5 + breath, 2.2, 0, Math.PI);
+    ctx.fill();
+
+    // 江南竹编斗笠
+    const hatGrad = ctx.createLinearGradient(-22, -46, 22, -35);
+    hatGrad.addColorStop(0, '#866639');
+    hatGrad.addColorStop(0.48, '#C8A769');
+    hatGrad.addColorStop(1, '#6B4F2B');
+    ctx.fillStyle = hatGrad;
+    ctx.strokeStyle = '#4B361D';
+    ctx.lineWidth = 1.2;
+    ctx.beginPath();
+    ctx.moveTo(-22, -36 + breath);
+    ctx.quadraticCurveTo(2, -52 + breath, 24, -36 + breath);
+    ctx.quadraticCurveTo(2, -32 + breath, -22, -36 + breath);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    // 前伸握竿手臂与手腕
+    const wristLocalX = 19;
+    const wristLocalY = -19 + breath + (isFighting ? -3 : 0);
+    ctx.strokeStyle = '#1E3C3B';
+    ctx.lineWidth = 5.4;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(5, -23 + breath);
+    ctx.quadraticCurveTo(13, -19 + breath, wristLocalX, wristLocalY);
+    ctx.stroke();
+
+    ctx.fillStyle = '#D7B28E';
+    ctx.beginPath();
+    ctx.arc(wristLocalX, wristLocalY, 3.1, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.restore();
+    ctx.restore();
+
+    // 将旋转后的局部手腕坐标换算回船体局部坐标系作为精确竿根
+    const cosL = Math.cos(leanBack);
+    const sinL = Math.sin(leanBack);
+    const lx = 19;
+    const ly = -19 + breath + (isFighting ? -3 : 0);
+    return {
+      x: seatX + lx * cosL - ly * sinL,
+      y: seatY + lx * sinL + ly * cosL,
+    };
   }
 
   /**
@@ -1591,6 +1834,8 @@ export class CanvasRenderer {
     ctx.fillText(`${this.sim.hookDepth.toFixed(1)}m`, hx + 55, hy + 4);
 
     if (this.sim.weedTangled) {
+      // 挂草瞬间在鱼钩周围带起金色水草细屑（脱离即复原）
+      drawWeedSnagDebris(ctx, hx, hy, t);
       ctx.fillStyle = 'rgba(201, 164, 92, 0.94)';
       ctx.beginPath();
       ctx.roundRect(hx - 68, hy - 48, 136, 28, 12);

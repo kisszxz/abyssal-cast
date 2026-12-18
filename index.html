@@ -1840,10 +1840,10 @@
       position: absolute;
       left: 10px;
       right: 10px;
-      bottom: max(14px, calc(env(safe-area-inset-bottom) + 10px));
+      bottom: max(12px, calc(env(safe-area-inset-bottom) + 8px));
       display: grid;
-      grid-template-columns: repeat(3, 1fr);
-      gap: 8px;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 6px;
       z-index: 12;
       transition: opacity 0.25s ease;
     }
@@ -1852,18 +1852,20 @@
       display: inline-flex;
       align-items: center;
       justify-content: center;
-      gap: 5px;
-      padding: 10px 6px;
-      border-radius: 11px;
-      border: 1px solid rgba(201, 164, 92, 0.48);
+      gap: 4px;
+      min-height: 44px;
+      padding: 8px 4px;
+      border-radius: 10px;
+      border: 1px solid rgba(201, 164, 92, 0.5);
       background: rgba(16, 43, 50, 0.88);
       backdrop-filter: blur(6px);
       color: var(--xuan-text);
       font-family: var(--font-serif);
-      font-size: 13px;
+      font-size: 12.5px;
       font-weight: 700;
       cursor: pointer;
-      box-shadow: 0 6px 16px rgba(4, 12, 16, 0.5);
+      white-space: nowrap;
+      box-shadow: 0 6px 16px rgba(4, 12, 16, 0.48);
     }
 
     .pond-dock-btn .gf-ico {
@@ -1872,13 +1874,224 @@
       color: var(--gold);
     }
 
+    .pond-dock-btn.is-active {
+      background: #24665A;
+      border-color: #DFB279;
+      color: #FAF2DF;
+      box-shadow: 0 4px 14px rgba(36, 102, 90, 0.55);
+    }
+
+    .pond-dock-btn.is-active .gf-ico {
+      color: #FAF2DF;
+    }
+
+    #pond-feed-hint {
+      position: absolute;
+      left: 50%;
+      bottom: max(64px, calc(env(safe-area-inset-bottom) + 58px));
+      transform: translateX(-50%);
+      padding: 5px 12px;
+      border-radius: 999px;
+      background: rgba(250, 242, 223, 0.92);
+      border: 1px solid #946939;
+      color: #173E3B;
+      font-family: var(--font-serif);
+      font-size: 12px;
+      font-weight: 700;
+      white-space: nowrap;
+      pointer-events: none;
+      z-index: 12;
+      box-shadow: 0 4px 14px rgba(10, 24, 24, 0.35);
+    }
+
     /* 静观模式：隐藏全部界面元素，仅保留纯粹庭院水景与游鱼 */
     #pond-overlay.is-zen .pond-top-bar,
     #pond-overlay.is-zen .pond-bottom-bar,
     #pond-overlay.is-zen #pond-empty-hint,
+    #pond-overlay.is-zen #pond-feed-hint,
     #pond-overlay.is-zen #pond-fish-card,
-    #pond-overlay.is-zen #pond-drawer {
+    #pond-overlay.is-zen #pond-drawer,
+    #pond-overlay.is-zen #pond-modal {
       display: none !important;
+    }
+
+    /* 青溪别院 2.0 扩建预览/确认 与 自由换景 宣纸弹窗 */
+    #pond-modal {
+      position: absolute;
+      inset: 0;
+      background: rgba(8, 22, 26, 0.62);
+      backdrop-filter: blur(3px);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 16px 14px;
+      z-index: 26;
+    }
+
+    #pond-modal.hidden {
+      display: none !important;
+    }
+
+    .pond-modal-sheet {
+      width: 100%;
+      max-width: 360px;
+      max-height: 86%;
+      display: flex;
+      flex-direction: column;
+      background: linear-gradient(180deg, #FCF3DE 0%, #F3E6CA 100%);
+      border: 1.5px solid #946939;
+      border-radius: 12px;
+      padding: 13px 14px;
+      color: #173E3B;
+      font-family: var(--font-serif);
+      box-shadow: 0 18px 42px rgba(6, 16, 20, 0.68);
+    }
+
+    .pond-modal-body {
+      flex: 1;
+      overflow-y: auto;
+      -webkit-overflow-scrolling: touch;
+      margin-top: 8px;
+    }
+
+    .pond-preview-banner {
+      position: relative;
+      width: 100%;
+      aspect-ratio: 16 / 10;
+      border-radius: 8px;
+      overflow: hidden;
+      border: 1px solid #C6AF84;
+      background: #174046;
+      margin-bottom: 10px;
+    }
+
+    .pond-preview-banner img {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      object-position: 50% 8%;
+      display: block;
+    }
+
+    #pond-modal .dbg-head,
+    #pond-modal .shop-item-name {
+      color: #173E3B !important;
+    }
+
+    #pond-modal .shop-item-desc {
+      color: #665E49 !important;
+    }
+
+    #pond-modal .btn-mini {
+      border: 1px solid #9E926C !important;
+      background: transparent !important;
+      color: #173E3B !important;
+      font-family: var(--font-serif);
+      font-weight: 700;
+    }
+
+    #pond-modal .btn-mini.gold {
+      border-color: #24665A !important;
+      background: #24665A !important;
+      color: #FAF2DF !important;
+    }
+
+    .pond-preview-caption {
+      position: absolute;
+      left: 0;
+      right: 0;
+      bottom: 0;
+      padding: 18px 10px 7px;
+      background: linear-gradient(0deg, rgba(14, 34, 38, 0.88), rgba(14, 34, 38, 0));
+      color: #FAF2DF;
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 6px;
+    }
+
+    .pond-upgrade-stats {
+      border-top: 1px solid #D9C7A7;
+      border-bottom: 1px solid #D9C7A7;
+      padding: 8px 0;
+      margin: 8px 0 10px;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      font-size: 13.5px;
+    }
+
+    .pond-stat-line {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    .pond-stat-line span {
+      color: #665E49;
+    }
+
+    .pond-stat-line strong {
+      color: #173E3B;
+    }
+
+    .pond-stat-line strong.is-short {
+      color: #A63726;
+    }
+
+    .pond-stat-line strong.is-ok {
+      color: #24665A;
+    }
+
+    .pond-modal-actions {
+      display: grid;
+      grid-template-columns: 1fr 1.35fr;
+      gap: 10px;
+      margin-top: 10px;
+    }
+
+    .pond-scene-list {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .pond-scene-card {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 8px;
+      border-radius: 8px;
+      border: 1px solid #C6AF84;
+      background: rgba(255, 249, 236, 0.72);
+    }
+
+    .pond-scene-card.is-current {
+      border-color: #24665A;
+      background: rgba(36, 102, 90, 0.09);
+    }
+
+    .pond-scene-card.is-locked {
+      opacity: 0.62;
+    }
+
+    .pond-scene-thumb {
+      width: 56px;
+      height: 76px;
+      border-radius: 6px;
+      object-fit: cover;
+      object-position: 50% 22%;
+      border: 1px solid #B49257;
+      background: #174046;
+      flex-shrink: 0;
+    }
+
+    .pond-tier-top-actions {
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+      flex-shrink: 0;
     }
 
     /* 点鱼详情卡 */
@@ -2105,15 +2318,15 @@
     }
 
     /* ==================== V2.5 青溪体验打磨（P0 + P1） ==================== */
-    /* 1. 全景位置条首次色标说明（可关闭） */
+    /* 1. 全景位置条首次色标说明（可关闭，避开船身与竿尖） */
     #panorama-legend-tip {
       position: absolute;
-      top: 102px;
+      top: 88px;
       left: 12px;
       display: inline-flex;
       align-items: center;
       gap: 7px;
-      padding: 4px 8px 4px 10px;
+      padding: 3px 8px 3px 9px;
       border-radius: 9px;
       background: rgba(16, 43, 50, 0.92);
       border: 1px solid rgba(201, 164, 92, 0.52);
@@ -2144,12 +2357,12 @@
       cursor: pointer;
     }
 
-    /* 2. 单条可折叠新手目标卡（搏鱼与静观隐藏，零货币奖励） */
+    /* 2. 单条可折叠新手目标卡（搏鱼与静观隐藏，零货币奖励，严控高度避开船尾与竿尖） */
     #novice-guide {
       position: absolute;
-      top: 118px;
+      top: 90px;
       left: 12px;
-      max-width: 242px;
+      max-width: 224px;
       z-index: 15;
       pointer-events: auto;
     }
@@ -3555,6 +3768,227 @@
       box-shadow: 0 6px 18px rgba(23, 62, 59, 0.18) !important;
     }
 
+    /* ==================== 「山海行舟」山海舆图 (5:6 atlas.webp) & 船坊乌篷灵舟大图预览 ==================== */
+    .qx-atlas-stage {
+      position: relative;
+      width: 100%;
+      aspect-ratio: 5 / 6;
+      border-radius: 6px;
+      overflow: hidden;
+      border: 1px solid #B09A67;
+      background: linear-gradient(180deg, #E8DFCA 0%, #9BC0B7 50%, #D9CEB4 100%);
+      box-shadow: 0 6px 18px rgba(23, 62, 59, 0.18);
+      margin-bottom: 12px;
+    }
+
+    .qx-atlas-img {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      display: block;
+    }
+
+    /* 未解锁区淡绢云雾：降饱和并保留山水地貌轮廓，径向羽化遮罩消除椭圆硬边，下一站露出一半 */
+    .qx-atlas-mist {
+      position: absolute;
+      transform: translate(-50%, -50%);
+      border-radius: 50%;
+      pointer-events: none;
+      z-index: 2;
+      backdrop-filter: saturate(0.24) brightness(1.07);
+      -webkit-backdrop-filter: saturate(0.24) brightness(1.07);
+      background:
+        radial-gradient(ellipse at 50% 48%, rgba(248, 241, 223, 0.72) 0%, rgba(244, 236, 214, 0.42) 52%, rgba(244, 236, 214, 0) 100%);
+      mask-image: radial-gradient(ellipse at center, rgba(0, 0, 0, 1) 36%, rgba(0, 0, 0, 0) 100%);
+      -webkit-mask-image: radial-gradient(ellipse at center, rgba(0, 0, 0, 1) 36%, rgba(0, 0, 0, 0) 100%);
+    }
+
+    .qx-atlas-mist.is-next-half {
+      backdrop-filter: saturate(0.42) brightness(1.05);
+      -webkit-backdrop-filter: saturate(0.42) brightness(1.05);
+      background:
+        radial-gradient(ellipse at 54% 48%, rgba(248, 241, 223, 0.56) 0%, rgba(244, 236, 214, 0.28) 54%, rgba(244, 236, 214, 0) 100%);
+      mask-image: radial-gradient(ellipse at center, rgba(0, 0, 0, 1) 32%, rgba(0, 0, 0, 0) 100%);
+      -webkit-mask-image: radial-gradient(ellipse at center, rgba(0, 0, 0, 1) 32%, rgba(0, 0, 0, 0) 100%);
+    }
+
+    /* 仅选择新目的地时绘制的细金航迹 */
+    .qx-atlas-route-svg {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      pointer-events: none;
+      z-index: 3;
+    }
+
+    .qx-atlas-route-glow {
+      fill: none;
+      stroke: rgba(250, 242, 223, 0.55);
+      stroke-width: 1.5;
+      stroke-linecap: round;
+    }
+
+    @keyframes qxRouteFlow {
+      from { stroke-dashoffset: 16; }
+      to { stroke-dashoffset: 0; }
+    }
+
+    .qx-atlas-route-line {
+      fill: none;
+      stroke: #C89B42;
+      stroke-width: 0.85;
+      stroke-dasharray: 2.2 1.8;
+      stroke-linecap: round;
+      animation: qxRouteFlow 1.4s linear infinite;
+    }
+
+    .qx-atlas-route-line.is-preview {
+      stroke: #9C7E46;
+      stroke-dasharray: 1.5 2.2;
+      opacity: 0.85;
+    }
+
+    /* 七处地标透明热区（覆盖完整地标，>=44x44px） */
+    .qx-atlas-hotspot {
+      position: absolute;
+      transform: translate(-50%, -50%);
+      min-width: 48px;
+      min-height: 48px;
+      width: 18%;
+      height: 12%;
+      border: none;
+      border-radius: 50%;
+      background: transparent;
+      cursor: pointer;
+      z-index: 4;
+      padding: 0;
+    }
+
+    .qx-atlas-hotspot:focus-visible {
+      outline: 2px solid #D8B162;
+      outline-offset: 2px;
+      background: rgba(250, 242, 223, 0.18);
+    }
+
+    /* 地标牌签（>=44x44px 可点，键盘可选）：朱砂签仅用于当前泊地，选中另加细金边，未开放用淡墨小印 */
+    .qx-atlas-pin {
+      position: absolute;
+      transform: translate(-50%, -50%);
+      min-width: 44px;
+      min-height: 44px;
+      padding: 4px;
+      border: none;
+      background: transparent;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      z-index: 5;
+      font-family: var(--font-serif);
+    }
+
+    .qx-atlas-pin:focus-visible {
+      outline: none;
+    }
+
+    .qx-atlas-pin:focus-visible .qx-atlas-pin-tag {
+      box-shadow: 0 0 0 2px #FAF2DF, 0 0 0 4px #D8B162;
+    }
+
+    .qx-atlas-pin-tag {
+      display: inline-block;
+      padding: 3.5px 8px;
+      border-radius: 2.5px;
+      white-space: nowrap;
+      font-size: clamp(11.5px, 3.2vw, 13.5px);
+      font-weight: 700;
+      letter-spacing: 0.6px;
+      line-height: 1.2;
+      transition: transform 0.15s ease, box-shadow 0.15s ease;
+    }
+
+    .qx-atlas-pin:hover .qx-atlas-pin-tag {
+      transform: translateY(-1px);
+    }
+
+    /* 已解锁非当前：墨青签 + 古金细框 */
+    .qx-atlas-pin.is-unlocked .qx-atlas-pin-tag {
+      background: rgba(18, 61, 59, 0.93);
+      color: #FFF4D5;
+      box-shadow: 0 0 0 1px #E2C283, 0 2px 6px rgba(16, 36, 36, 0.42);
+    }
+
+    /* 当前泊地：朱砂签（唯一朱砂，和选中态严格区分） */
+    .qx-atlas-pin.is-current .qx-atlas-pin-tag {
+      background: #A63726;
+      color: #FFF6E0;
+      box-shadow: 0 0 0 1px #E6C17E, 0 2px 7px rgba(120, 32, 22, 0.46);
+    }
+
+    /* 未开放：淡墨小印（克制通透，不加黑圈或封字） */
+    .qx-atlas-pin.is-locked .qx-atlas-pin-tag {
+      padding: 2.5px 7px;
+      font-size: clamp(11px, 3vw, 12.5px);
+      font-weight: 600;
+      background: rgba(34, 62, 60, 0.62);
+      color: rgba(250, 242, 223, 0.9);
+      box-shadow: 0 0 0 1px rgba(226, 204, 152, 0.55), 0 1px 4px rgba(16, 36, 36, 0.25);
+    }
+
+    /* 选中态：额外细金边 + 宣纸外环，与当前泊地和未解锁清晰分离 */
+    .qx-atlas-pin.is-selected .qx-atlas-pin-tag {
+      box-shadow: 0 0 0 1.6px #FAF2DF, 0 0 0 3.2px #D8B162, 0 4px 10px rgba(16, 36, 36, 0.45);
+      transform: translateY(-1px) scale(1.04);
+    }
+
+    /* 船坊「乌篷灵舟」大图样卡片（对齐 index.html 船坊图样原型） */
+    .qx-boat-blueprint {
+      margin: 4px 0 10px;
+      border-radius: 6px;
+      overflow: hidden;
+      border: 1px solid #B09A67;
+      background: #FAF2DF;
+    }
+
+    .qx-boat-blueprint-stage {
+      background: linear-gradient(#E8DCBF, #FFF7DB 61%, #8CBAA4 62%, #387777);
+      padding: 12% 5% 11%;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    .qx-boat-blueprint-stage img {
+      width: 100%;
+      max-width: 310px;
+      height: auto;
+      display: block;
+      filter: drop-shadow(0 6px 4px rgba(7, 47, 48, 0.36));
+    }
+
+    .qx-boat-blueprint-meta {
+      padding: 8px 11px;
+      border-top: 1px solid #D9C7A7;
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+
+    .qx-boat-blueprint-meta strong {
+      font-size: 14.5px;
+      color: #173E3B;
+    }
+
+    .qx-boat-blueprint-meta span {
+      font-size: 12.5px;
+      color: #665E49;
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      .qx-atlas-route-line { animation: none !important; }
+    }
+
     .qx-empty-note {
       text-align: center;
       padding: 22px 12px;
@@ -3839,7 +4273,7 @@
       <div class="pond-top-bar">
         <button class="pond-pill" id="btn-pond-back"></button>
         <div class="pond-pill pond-pill-static">
-          <strong>青溪别院</strong>
+          <strong id="pond-title-badge">青溪小池</strong>
           <span>·</span>
           <span id="pond-count-badge">0/3 尾</span>
         </div>
@@ -3857,10 +4291,13 @@
         一池活水初清，尚待灵鱼入画。<br />点击下方「放养管理」，从鱼护或背箱放入爱鱼吧。
       </div>
 
+      <div id="pond-feed-hint" class="hidden">撒饵模式 · 轻点水面落米粒（点鱼优先看详情）</div>
+
       <div id="pond-fish-card" class="hidden"></div>
 
       <div class="pond-bottom-bar">
         <button class="pond-dock-btn" id="btn-pond-manage"></button>
+        <button class="pond-dock-btn" id="btn-pond-feed"></button>
         <button class="pond-dock-btn" id="btn-pond-bags"></button>
         <button class="pond-dock-btn" id="btn-pond-zen"></button>
       </div>
@@ -3871,6 +4308,16 @@
           <button class="btn-mini" id="btn-pond-drawer-close">收起</button>
         </div>
         <div id="pond-drawer-body"></div>
+      </div>
+
+      <div id="pond-modal" class="hidden" role="dialog" aria-modal="true">
+        <div class="pond-modal-sheet">
+          <div class="dbg-head" style="border-bottom:1px solid #D9C7A7;padding-bottom:7px;margin-bottom:0;">
+            <span class="inline-ico" id="pond-modal-title"></span>
+            <button class="btn-mini" id="btn-pond-modal-close">关闭</button>
+          </div>
+          <div class="pond-modal-body" id="pond-modal-body"></div>
+        </div>
       </div>
     </div>
 
@@ -3893,6 +4340,6 @@
     </div>
   </div>
 
-  <script type="module" src="./src/main.js?v=v5.2"></script>
+  <script type="module" src="./src/main.js?v=v5.3"></script>
 </body>
 </html>

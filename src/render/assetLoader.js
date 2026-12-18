@@ -370,6 +370,21 @@ export function getShopSceneEntry(npcId) {
   return src ? loadOne(`scene:shop:${npcId}`, src) : null;
 }
 
+export function getAtlasSceneUrl() {
+  const src = ART_ASSETS.scenes.atlas?.src;
+  return src ? withAssetVersion(src) : null;
+}
+
+export function preloadAtlasScene({ priority = 'low' } = {}) {
+  const src = ART_ASSETS.scenes.atlas?.src;
+  return src ? ensureImageDecoded('scene:atlas:main', src, { priority }) : Promise.resolve(null);
+}
+
+export function getBoatPreviewUrl(boatId) {
+  const src = ART_ASSETS.boats?.[boatId]?.src;
+  return src ? withAssetVersion(src) : null;
+}
+
 export function preloadTownScene({ priority = 'auto' } = {}) {
   const town = ART_ASSETS.scenes.town.qingxi;
   const imgPromise = town?.src ? ensureImageDecoded('scene:town:qingxi', town.src, { priority }) : Promise.resolve(null);
@@ -398,15 +413,55 @@ export function loadTownZones() {
   return townZonesPromise;
 }
 
-// ==================== 青溪别院预取与 decode 就绪门控 ====================
+// ==================== 青溪别院 2.0 按外观懒加载与 decode 就绪门控 ====================
 
-export function preloadPondAssets({ priority = 'auto' } = {}) {
+function resolvePondSceneSrc(sceneLevel = 0) {
   const pond = ART_ASSETS.scenes.pond.qingxi;
-  if (!pond) return Promise.resolve({ bgOk: false, config: null });
+  const lv = Math.max(0, Math.floor(Number(sceneLevel) || 0));
+  return pond?.tierBackdrops?.[lv] || pond?.src || './assets/pond/qingxi-pond.webp';
+}
 
-  const bgPromise = pond.src
-    ? ensureImageDecoded('scene:pond:backdrop', pond.src, { priority })
-    : Promise.resolve(null);
+export function getPondSceneBackdropUrl(sceneLevel = 0) {
+  return withAssetVersion(resolvePondSceneSrc(sceneLevel));
+}
+
+export function getPondSceneBackdropEntry(sceneLevel = 0) {
+  const lv = Math.max(0, Math.floor(Number(sceneLevel) || 0));
+  const src = resolvePondSceneSrc(lv);
+  const key = lv === 0 ? 'scene:pond:backdrop' : `scene:pond:backdrop:lv${lv}`;
+  return loadOne(key, src);
+}
+
+export function getPondSceneBackdropAsset(sceneLevel = 0) {
+  const entry = getPondSceneBackdropEntry(sceneLevel);
+  if (entry.ready && entry.img && !entry.failed) return entry.img;
+  // 高阶景致加载失败时回退原青溪小池底图，保留庭院容量与全部交互
+  if (sceneLevel > 0 && entry.failed) {
+    const fallback = getPondSceneBackdropEntry(0);
+    if (fallback.ready && fallback.img && !fallback.failed) return fallback.img;
+  }
+  return null;
+}
+
+export function preloadPondSceneBackdrop(sceneLevel = 0, { priority = 'high' } = {}) {
+  const lv = Math.max(0, Math.floor(Number(sceneLevel) || 0));
+  const src = resolvePondSceneSrc(lv);
+  const key = lv === 0 ? 'scene:pond:backdrop' : `scene:pond:backdrop:lv${lv}`;
+  return ensureImageDecoded(key, src, { priority }).then(async (img) => {
+    if (img) return { ok: true, img, fallbackUsed: false };
+    if (lv > 0) {
+      const fb = await ensureImageDecoded('scene:pond:backdrop', resolvePondSceneSrc(0), { priority: 'high' });
+      return { ok: Boolean(fb), img: fb || null, fallbackUsed: true };
+    }
+    return { ok: false, img: null, fallbackUsed: false };
+  });
+}
+
+export function preloadPondAssets({ priority = 'auto', sceneLevel = 0 } = {}) {
+  const pond = ART_ASSETS.scenes.pond.qingxi;
+  if (!pond) return Promise.resolve({ bgOk: false, config: null, fallbackUsed: false });
+
+  const bgPromise = preloadPondSceneBackdrop(sceneLevel, { priority });
   const layerPromises = Object.entries(pond.layers || {}).map(([id, src]) =>
     ensureImageDecoded(`scene:pond:layer:${id}`, src, { priority: 'low' })
   );
@@ -414,21 +469,20 @@ export function preloadPondAssets({ priority = 'auto' } = {}) {
 
   // 底图与配置就绪即可安全展景（装饰透明层并发加载不阻塞进院）
   Promise.all(layerPromises).catch(() => {});
-  return Promise.all([bgPromise, cfgPromise]).then(([img, config]) => ({
-    bgOk: Boolean(img),
-    img,
+  return Promise.all([bgPromise, cfgPromise]).then(([bgRes, config]) => ({
+    bgOk: Boolean(bgRes.ok),
+    img: bgRes.img,
+    fallbackUsed: Boolean(bgRes.fallbackUsed),
     config,
   }));
 }
 
-export function getPondBackdropEntry() {
-  const pond = ART_ASSETS.scenes.pond.qingxi;
-  return loadOne('scene:pond:backdrop', pond.src);
+export function getPondBackdropEntry(sceneLevel = 0) {
+  return getPondSceneBackdropEntry(sceneLevel);
 }
 
-export function getPondBackdropAsset() {
-  const entry = getPondBackdropEntry();
-  return entry.ready && entry.img && !entry.failed ? entry.img : null;
+export function getPondBackdropAsset(sceneLevel = 0) {
+  return getPondSceneBackdropAsset(sceneLevel);
 }
 
 export function getPondLayerAsset(layerId, srcOverride = null) {

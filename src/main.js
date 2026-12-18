@@ -90,11 +90,13 @@ if (elDbgTitle) elDbgTitle.innerHTML = `${ICONS.tune}<span>核心手感调参（
 const elPondBack = document.getElementById('btn-pond-back');
 if (elPondBack) elPondBack.innerHTML = `${ICONS.backTown}<span>古镇</span>`;
 const elPondManage = document.getElementById('btn-pond-manage');
-if (elPondManage) elPondManage.innerHTML = `${ICONS.lotus}<span>放养管理</span>`;
+if (elPondManage) elPondManage.innerHTML = `${ICONS.lotus}<span>放养</span>`;
+const elPondFeed = document.getElementById('btn-pond-feed');
+if (elPondFeed) elPondFeed.innerHTML = `${ICONS.kitWheat}<span>撒饵</span>`;
 const elPondBags = document.getElementById('btn-pond-bags');
-if (elPondBags) elPondBags.innerHTML = `${ICONS.chest}<span>小院背箱</span>`;
+if (elPondBags) elPondBags.innerHTML = `${ICONS.chest}<span>背箱</span>`;
 const elPondZen = document.getElementById('btn-pond-zen');
-if (elPondZen) elPondZen.innerHTML = `${ICONS.eye}<span>静观模式</span>`;
+if (elPondZen) elPondZen.innerHTML = `${ICONS.eye}<span>静观</span>`;
 const elPondDrawerTitle = document.getElementById('pond-drawer-title');
 if (elPondDrawerTitle) elPondDrawerTitle.innerHTML = `${ICONS.lotus}<span>青溪别院 · 放养与景致</span>`;
 
@@ -847,6 +849,27 @@ window.__omGame = {
     townUI.closeTown();
     pondUI.open();
   },
+  getPondMetrics: () => {
+    const actors = Array.from(pondUI.sim.actors.values());
+    return {
+      level: sm.state.pond.level,
+      sceneLevel: sm.getPondSceneLevel(),
+      capacity: sm.getPondCapacity(),
+      fishCount: actors.length,
+      feedMode: pondUI.feedMode,
+      pelletsCount: pondUI.sim.pellets.length,
+      ripplesCount: pondUI.sim.ripples.length,
+      bounds: pondUI.sim.bounds,
+      actors: actors.map((a) => ({
+        id: a.instanceId,
+        x: Number(a.x.toFixed(4)),
+        y: Number(a.y.toFixed(4)),
+        w: Number((a.displayWidthNorm || a.traits.widthNorm).toFixed(4)),
+        layer: a.depthLayer,
+        gathering: a.baitGatherTimer > 0,
+      })),
+    };
+  },
   runSelfTests: () => {
     const checks = {};
 
@@ -1008,31 +1031,48 @@ window.__omGame = {
     checks.pondDataSafetyAndUnlocks = {
       pass: (() => {
         const psm = new GameStateManager({ persist: false });
-        // 1. 捕获 4 尾鱼（含同种不同重量：2 尾白鲦 + 1 尾青鲤 + 1 尾鳜鱼）
+        // 1. 捕获 5 尾鱼（含同种普通与异变：2 尾白鲦 + 1 尾普通青鲤 + 1 尾墨染青鲤 + 1 尾鳜鱼）
         const f1 = psm.addCatch(getFishById('silver_minnow'), 0.35, 3).catchItem;
         const f2 = psm.addCatch(getFishById('silver_minnow'), 0.78, 4).catchItem;
         const f3 = psm.addCatch(getFishById('qingxi_carp'), 2.8, 8).catchItem;
+        const f3Var = psm.addCatch(getFishById('qingxi_carp'), 3.0, 9, { forcedVariant: 'ink' }).catchItem;
         const f4 = psm.addCatch(getFishById('mandarin_fish'), 3.6, 12).catchItem;
-        const uniqueIds = new Set([f1.instanceId, f2.instanceId, f3.instanceId, f4.instanceId]).size === 4;
+        const uniqueIds = new Set([f1.instanceId, f2.instanceId, f3.instanceId, f3Var.instanceId, f4.instanceId]).size === 5;
 
         // 2. 首次入池解锁荷花 + 连续点击同一条鱼防重
         const put1 = psm.moveFishToPond(f1.instanceId, 'backpack');
         const doubleClick = psm.moveFishToPond(f1.instanceId, 'backpack');
         const lotusUnlocked = put1.ok && put1.newlyUnlockedDecors.includes('pond_lotus') && !doubleClick.ok;
 
-        // 3. 放入第 2、3 尾（3 种不同鱼）解锁石灯，第 4 尾满池拒绝且不替换
+        // 3. 放入普通青鲤 + 墨染青鲤（仅 2 种不同物种，同种异变不重复计种！）-> 满 3 尾且未点灯，第 4 尾被 POND_FULL 拒绝
         const put3 = psm.moveFishToPond(f3.instanceId, 'backpack');
-        const put4 = psm.moveFishToPond(f4.instanceId, 'backpack');
-        const lampUnlocked = put3.ok && put4.ok && put4.newlyUnlockedDecors.includes('pond_lamp');
-        const putFull = psm.moveFishToPond(f2.instanceId, 'backpack');
-        const fullRejected = !putFull.ok && putFull.code === 'POND_FULL' && psm.state.pond.fishes.length === 3;
+        const put3Var = psm.moveFishToPond(f3Var.instanceId, 'backpack');
+        const variantNotDoubleCounted =
+          put3.ok && put3Var.ok && !psm.state.pond.unlockedDecors.pond_lamp && psm.getPondCapacity() === 3;
+        const put4Blocked = psm.moveFishToPond(f4.instanceId, 'backpack');
+        const fullRejected = !put4Blocked.ok && put4Blocked.code === 'POND_FULL' && psm.state.pond.fishes.length === 3;
+
+        // 移走重复种墨染青鲤，放入第 3 种不同物种鳜鱼 -> 点亮古灯并免费自动扩至 Lv.1 (6 尾)
+        const moveVarOut = psm.moveFishFromPond(f3Var.instanceId, 'storage');
+        const putThirdSpecies = psm.moveFishToPond(f4.instanceId, 'backpack');
+        const lampUnlocked =
+          moveVarOut.ok &&
+          putThirdSpecies.ok &&
+          putThirdSpecies.newlyUnlockedDecors.includes('pond_lamp') &&
+          putThirdSpecies.autoExpandedToLv1 &&
+          psm.state.pond.level === 1 &&
+          psm.getPondCapacity() === 6;
+
+        // 隐藏古灯或移走鱼绝不降级
+        const hideLamp = psm.togglePondDecor('pond_lamp');
+        const noDowngradeOnHide = hideLamp.ok && psm.state.pond.level === 1 && psm.getPondCapacity() === 6;
 
         // 4. 改昵称 + 保护隔离：一键售出背包与交付任务绝不影响鱼池中的鱼
         const ren = psm.renamePondFish(f1.instanceId, '小白');
-        const sellAll = psm.sellAllBackpack(); // 卖出背包中剩余的 f2
+        const sellAll = psm.sellAllBackpack();
         const pondIntactAfterSell =
           sellAll.ok && psm.state.pond.fishes.length === 3 && psm.state.pond.fishes[0].nickname === '小白';
-        const questIgnoresPond = !psm.hasFishOwned('qingxi_carp'); // qingxi_carp 只在鱼池，不在背包/背箱
+        const questIgnoresPond = !psm.hasFishOwned('mandarin_fish'); // mandarin_fish 仅在鱼池中，不在背包/背箱
 
         // 5. 满箱拒绝移回
         const stCap = psm.getStorageGear().capacity;
@@ -1053,12 +1093,14 @@ window.__omGame = {
         const fullBack = psm.moveFishFromPond(f1.instanceId, 'storage');
         const storageFullBlocked = !fullBack.ok && fullBack.code === 'STORAGE_FULL';
         psm.state.storage = [];
-        const moveBackOk = psm.moveFishFromPond(f1.instanceId, 'storage').ok && psm.state.pond.fishes.length === 2;
+        const moveBackOk =
+          psm.moveFishFromPond(f1.instanceId, 'storage').ok &&
+          psm.state.pond.fishes.length === 2 &&
+          psm.state.pond.level === 1;
 
         // 6. 旧档迁移初始化空池 + 导出导入含重复 instanceId 自动去重
         const exported = psm.exportSaveJson();
         const parsed = JSON.parse(exported);
-        // 故意往 backpack 塞入一条与 pond 重复的 instanceId 模拟脏数据
         parsed.data.backpack.push({ ...parsed.data.pond.fishes[0] });
         const imp = psm.importSaveJson(JSON.stringify(parsed));
         const allIids = [
@@ -1068,19 +1110,25 @@ window.__omGame = {
         ].map((x) => x.instanceId);
         const dedupedOk = imp.ok && allIids.length === new Set(allIids).size;
 
-        const legacyImp = psm.importSaveJson(JSON.stringify({ gold: 120, backpack: [{ uid: 1, fishId: 'qingxi_carp', weight: 2.1, price: 30, stars: 2 }] }));
+        const legacyImp = psm.importSaveJson(
+          JSON.stringify({ gold: 120, backpack: [{ uid: 1, fishId: 'qingxi_carp', weight: 2.1, price: 30, stars: 2 }] })
+        );
         const legacyMigratedOk =
           legacyImp.ok &&
           Array.isArray(psm.state.pond.fishes) &&
           psm.state.pond.fishes.length === 0 &&
+          psm.state.pond.level === 0 &&
+          psm.state.pond.sceneLevel === 0 &&
           Boolean(psm.state.backpack[0]?.instanceId) &&
           psm.state.backpack[0]?.variant === 'normal';
 
         return Boolean(
           uniqueIds &&
             lotusUnlocked &&
-            lampUnlocked &&
+            variantNotDoubleCounted &&
             fullRejected &&
+            lampUnlocked &&
+            noDowngradeOnHide &&
             ren.ok &&
             pondIntactAfterSell &&
             questIgnoresPond &&
@@ -1090,7 +1138,172 @@ window.__omGame = {
             legacyMigratedOk
         );
       })(),
-      detail: 'uniqueId + atomicMove + fullGuard + sell/questIsolation + lotus/lampUnlock + legacyMigration',
+      detail: 'uniqueId + variantDedup + lampAutoExpand + noDowngrade + sell/questIsolation + legacyMigration',
+    };
+
+    checks.garden2ProgressionAndSafety = {
+      pass: (() => {
+        const gsm = new GameStateManager({ persist: false });
+        // 1. 旧档古灯已解锁自动补发 Lv.1 (6 尾) + 仅首次触发提示
+        const oldLampSave = gsm.importSaveJson(
+          JSON.stringify({
+            gold: 100,
+            pond: {
+              level: 0,
+              fishes: [],
+              unlockedDecors: { river_grass: true, pond_lotus: true, pond_lamp: true },
+              activeDecors: { river_grass: true, pond_lotus: true, pond_lamp: true },
+            },
+          })
+        );
+        const backfillOk =
+          oldLampSave.ok &&
+          gsm.state.pond.level === 1 &&
+          gsm.state.pond.sceneLevel === 1 &&
+          gsm.getPondCapacity() === 6 &&
+          gsm.consumePondLampExpandNotice() === true &&
+          gsm.consumePondLampExpandNotice() === false;
+
+        // 2. 异常超容旧档保留所有鱼并禁止继续入池
+        const overSave = gsm.importSaveJson(
+          JSON.stringify({
+            gold: 5000,
+            backpack: [{ uid: 99, instanceId: 'fi_extra', fishId: 'silver_minnow', weight: 0.4, price: 10, stars: 1 }],
+            pond: {
+              level: 0,
+              fishes: [
+                { uid: 1, instanceId: 'ov_1', fishId: 'silver_minnow', weight: 0.4, price: 10, stars: 1 },
+                { uid: 2, instanceId: 'ov_2', fishId: 'silver_minnow', weight: 0.4, price: 10, stars: 1 },
+                { uid: 3, instanceId: 'ov_3', fishId: 'silver_minnow', weight: 0.4, price: 10, stars: 1 },
+                { uid: 4, instanceId: 'ov_4', fishId: 'silver_minnow', weight: 0.4, price: 10, stars: 1 },
+              ],
+              unlockedDecors: { river_grass: true, pond_lotus: true, pond_lamp: false },
+            },
+          })
+        );
+        const overCapPut = gsm.moveFishToPond('fi_extra', 'backpack');
+        const overCapSafe =
+          overSave.ok && gsm.state.pond.fishes.length === 4 && !overCapPut.ok && overCapPut.code === 'POND_FULL';
+
+        // 3. 逐级扩建 + 物种/余额/预期等级校验 + 满池第 7/11/16/21 尾拦截 + 保存失败完整回滚 + 换景不降容 + 导出导入保持
+        gsm.importSaveJson(
+          JSON.stringify({
+            gold: 200,
+            codex: {
+              silver_minnow: { count: 1, maxWeight: 0.4, bestStars: 1 },
+              qingxi_carp: { count: 1, maxWeight: 2, bestStars: 1 },
+              mandarin_fish: { count: 1, maxWeight: 2, bestStars: 1 },
+            },
+            pond: {
+              level: 1,
+              sceneLevel: 1,
+              lampExpandNoticed: true,
+              fishes: [],
+              unlockedDecors: { river_grass: true, pond_lotus: true, pond_lamp: true },
+            },
+          })
+        );
+        const needSpeciesFail = gsm.upgradePond(2);
+        const speciesIds = [
+          'silver_minnow',
+          'qingxi_carp',
+          'mandarin_fish',
+          'yellow_catfish',
+          'crimson_koi',
+          'golden_dragon_carp',
+          'glass_koi',
+          'reed_loach',
+          'firefly_bream',
+          'amber_snakehead',
+          'ink_catfish',
+          'moon_eel',
+        ];
+        for (const sid of speciesIds) gsm.state.codex[sid] = { count: 1, maxWeight: 1, bestStars: 1 };
+        const lowGoldFail = gsm.upgradePond(2);
+        gsm.state.gold = 3500;
+        const mismatchFail = gsm.upgradePond(3);
+
+        // 模拟保存失败原子回滚
+        const origPersist = gsm.persist;
+        const origSave = gsm.saveToSlot.bind(gsm);
+        gsm.persist = true;
+        gsm.saveToSlot = () => ({ ok: false, msg: 'QUOTA_EXCEEDED' });
+        const failSaveRes = gsm.upgradePond(2);
+        const rollbackOk =
+          !failSaveRes.ok && gsm.state.pond.level === 1 && gsm.state.pond.sceneLevel === 1 && gsm.state.gold === 3500;
+        gsm.saveToSlot = origSave;
+        gsm.persist = origPersist;
+
+        // 逐级扩建 Lv.1 -> Lv.2 (10) -> Lv.3 (15) -> Lv.4 (20) 并验证满池拒绝第 7 / 11 / 16 / 21 尾
+        const fillAndCheckReject = (cap) => {
+          gsm.state.pond.fishes = [];
+          gsm.state.storage = [];
+          for (let i = 0; i < cap + 1; i++) {
+            gsm.state.storage.push({
+              uid: 5000 + cap * 100 + i,
+              instanceId: `cap_${cap}_${i}`,
+              fishId: 'silver_minnow',
+              weight: 0.4,
+              price: 10,
+              stars: 1,
+              caughtAt: Date.now(),
+              caughtWaterId: 'qingxi',
+              variant: 'normal',
+              protected: false,
+              nickname: '',
+            });
+          }
+          for (let i = 0; i < cap; i++) {
+            if (!gsm.moveFishToPond(`cap_${cap}_${i}`, 'storage').ok) return false;
+          }
+          const extra = gsm.moveFishToPond(`cap_${cap}_${cap}`, 'storage');
+          return !extra.ok && extra.code === 'POND_FULL' && gsm.state.pond.fishes.length === cap;
+        };
+
+        const reject7 = fillAndCheckReject(6);
+        const up2 = gsm.upgradePond(2);
+        const reject11 = up2.ok && gsm.getPondCapacity() === 10 && fillAndCheckReject(10);
+        const up3 = gsm.upgradePond(3);
+        const reject16 = up3.ok && gsm.getPondCapacity() === 15 && fillAndCheckReject(15);
+        const up4 = gsm.upgradePond(4);
+        const reject21 = up4.ok && gsm.getPondCapacity() === 20 && fillAndCheckReject(20);
+        const goldExact = gsm.state.gold === 3500 - 300 - 900 - 2000;
+
+        // 20 尾换回 Lv.0 青溪小池不降容 + 导入导出保持外观与容量
+        const switchTo0 = gsm.setPondSceneLevel(0);
+        const sceneKeepCap =
+          switchTo0.ok &&
+          gsm.state.pond.sceneLevel === 0 &&
+          gsm.getPondCapacity() === 20 &&
+          gsm.state.pond.fishes.length === 20;
+        const roundtrip = gsm.importSaveJson(gsm.exportSaveJson());
+        const roundtripOk =
+          roundtrip.ok &&
+          gsm.state.pond.level === 4 &&
+          gsm.state.pond.sceneLevel === 0 &&
+          gsm.getPondCapacity() === 20 &&
+          gsm.state.pond.fishes.length === 20;
+
+        return Boolean(
+          backfillOk &&
+            overCapSafe &&
+            !needSpeciesFail.ok &&
+            needSpeciesFail.code === 'INSUFFICIENT_SPECIES' &&
+            !lowGoldFail.ok &&
+            lowGoldFail.code === 'INSUFFICIENT_GOLD' &&
+            !mismatchFail.ok &&
+            mismatchFail.code === 'LEVEL_MISMATCH' &&
+            rollbackOk &&
+            reject7 &&
+            reject11 &&
+            reject16 &&
+            reject21 &&
+            goldExact &&
+            sceneKeepCap &&
+            roundtripOk
+        );
+      })(),
+      detail: 'backfill + overcap + 5-tier-caps(4/7/11/16/21) + rollback + scene-switch + import/export',
     };
 
     checks.variantSystemAndProtection = {

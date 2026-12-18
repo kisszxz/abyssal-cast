@@ -19,9 +19,12 @@ import {
   isFishThumbFacingLeft,
   preloadTownScene,
   preloadShopScenes,
+  preloadAtlasScene,
   getTownBackdropEntry,
   getTownBackdropUrl,
   getShopSceneUrl,
+  getAtlasSceneUrl,
+  getBoatPreviewUrl,
   preloadPondAssets,
   scheduleIdle,
 } from '../render/assetLoader.js';
@@ -167,10 +170,11 @@ export class TownUIController {
       }
     });
 
-    // 古镇空闲时预解码三家店铺 2:1 实景图与青溪别院素材
+    // 古镇空闲时预解码三家店铺 2:1 实景图、山海舆图与当前青溪别院外观素材（懒加载）
     scheduleIdle(() => {
       preloadShopScenes({ priority: 'low' });
-      preloadPondAssets({ priority: 'low' });
+      preloadAtlasScene({ priority: 'low' });
+      preloadPondAssets({ priority: 'low', sceneLevel: this.sm.getPondSceneLevel() });
     }, 900);
   }
 
@@ -769,6 +773,25 @@ export class TownUIController {
       );
       ledgerRowsHtml += this.renderPaperSkinSwitcher('rod', '已拥有钓竿外观（幻化 · 保留满阶属性）', RODS, s.rodLevel, this.sm.getDisplayRod().level);
     } else if (npc.id === 'amu') {
+      // 船坊下一等级为「乌篷灵舟」(canopy_skiff) 时，在升级行上方展示完整大图图样与真实属性差值
+      const nextBoat = BOATS[s.boatLevel + 1];
+      if (nextBoat && nextBoat.id === 'canopy_skiff') {
+        const curBoat = BOATS[s.boatLevel];
+        const previewUrl = getBoatPreviewUrl('canopy_skiff');
+        const finalPrice = this.sm.getNpcPrice('amu', nextBoat.price);
+        const unlockLead = (nextBoat.unlockText || '').split('·')[0].trim();
+        ledgerRowsHtml += `
+          <div class="qx-boat-blueprint">
+            <div class="qx-boat-blueprint-stage">
+              <img src="${previewUrl}" alt="乌篷灵舟图样" decoding="async" onerror="this.style.display='none'" />
+            </div>
+            <div class="qx-boat-blueprint-meta">
+              <strong>${nextBoat.name} · 船坊大图样</strong>
+              <span>${unlockLead ? `${unlockLead} · ` : ''}探深 ${curBoat.maxDepth}→${nextBoat.maxDepth}m · 耐久 ${curBoat.maxDurability}→${nextBoat.maxDurability} · ${finalPrice} 文</span>
+            </div>
+          </div>
+        `;
+      }
       ledgerRowsHtml += this.renderLedgerUpgradeRow('boat', BOATS, s.boatLevel, 'amu', ICONS.kitBoat, (cur, next) =>
         `${next.unlockText ? `${next.unlockText} · ` : ''}探深 ${cur.maxDepth}m→${next.maxDepth}m · 耐久 ${cur.maxDurability}→${next.maxDurability}`
       );
@@ -1206,7 +1229,7 @@ export class TownUIController {
         <div class="qx-sub-scroll">
           <div class="qx-pond-entry-bar">
             <div>
-              <div class="qx-ledger-name">青溪别院 · 活水鱼池（${pond.fishes.length} / ${pondCap} 尾）</div>
+              <div class="qx-ledger-name">青溪别院 · ${this.sm.getPondTierInfo().name}（${pond.fishes.length} / ${pondCap} 尾）</div>
               <div class="qx-ledger-desc">池中游鱼受保护，不参与一键售卖、赠鱼与悬赏扣除。</div>
             </div>
             <button class="qx-btn-jade sm" id="btn-enter-pond-from-bags">入园观鱼</button>
@@ -1531,73 +1554,97 @@ export class TownUIController {
     });
   }
 
-  // ==================== 山海舆图（完整 7 大海域交互海图 · 宣纸装帧） ====================
+  // ==================== 山海舆图（atlas.webp 5:6 青绿山水长卷 + 七地热区 + 淡绢云雾 + 朱砂泊地 + 细金航迹） ====================
   renderMapTab() {
     const curId = this.sm.state.currentWaterId;
     if (!WATERS.some((w) => w.id === this.selectedMapWaterId)) {
       this.selectedMapWaterId = curId;
     }
+    const curWater = WATERS.find((w) => w.id === curId) || WATERS[0];
     const inspected = WATERS.find((w) => w.id === this.selectedMapWaterId) || WATERS[0];
+    const nextLockedId = WATERS.find((w) => !this.sm.isWaterUnlocked(w.id))?.id || null;
+    const atlasUrl = getAtlasSceneUrl();
 
-    let routeSegmentsSvg = '';
-    for (let i = 0; i < WATERS.length - 1; i++) {
-      const a = WATERS[i];
-      const b = WATERS[i + 1];
-      const segUnlocked = this.sm.isWaterUnlocked(a.id) && this.sm.isWaterUnlocked(b.id);
-      const mx = (a.mapPos.x + b.mapPos.x) / 2 + (i % 2 === 0 ? 18 : -18);
-      const my = (a.mapPos.y + b.mapPos.y) / 2;
-      routeSegmentsSvg += `
-        <path
-          d="M ${a.mapPos.x} ${a.mapPos.y} Q ${mx} ${my} ${b.mapPos.x} ${b.mapPos.y}"
-          fill="none"
-          stroke="${segUnlocked ? '#C9A45C' : 'rgba(138, 191, 190, 0.24)'}"
-          stroke-width="${segUnlocked ? '2.6' : '2'}"
-          stroke-dasharray="${segUnlocked ? '6 4' : '4 7'}"
-          stroke-linecap="round"
-        />
+    // 1. 未解锁区域淡绢云雾（降饱和并保留山水地貌轮廓，下一站露出一半；彻底去除黑圆、波纹和重复封字）
+    const mistLayersHtml = WATERS.map((w) => {
+      if (this.sm.isWaterUnlocked(w.id)) return '';
+      const pos = w.atlasPos || { x: 50, y: 50, labelOffsetY: 5 };
+      const isNext = w.id === nextLockedId;
+      const isFinal = w.id === 'guixu';
+      const wPct = isFinal ? 58 : isNext ? 34 : 44;
+      const hPct = isFinal ? 25 : isNext ? 18 : 22;
+      // 下一站云雾略偏移半身，露出另一半地标轮廓
+      const leftPct = isNext ? pos.x + (pos.x > 50 ? 7 : -7) : pos.x;
+      const topPct = isNext ? pos.y - 3 : pos.y - 1;
+      return `
+        <div
+          class="qx-atlas-mist ${isNext ? 'is-next-half' : ''}"
+          style="left:${leftPct}%;top:${topPct}%;width:${wPct}%;height:${hPct}%;"
+          aria-hidden="true"
+        ></div>
+      `;
+    }).join('');
+
+    // 2. 仅在选择新目的地时绘制一段细金航迹（轻弯避开地名牌签）
+    let routeSvgHtml = '';
+    if (inspected.id !== curWater.id) {
+      const a = curWater.atlasPos || { x: 27, y: 90 };
+      const b = inspected.atlasPos || { x: 76, y: 71 };
+      const ax = a.x;
+      const ay = a.y * 1.2;
+      const bx = b.x;
+      const by = b.y * 1.2;
+      // 控制点柔和偏向中央水路并避开途经地标文字
+      const midX = (ax + bx) * 0.5;
+      const midY = (ay + by) * 0.5;
+      const ctrlX = Math.max(12, Math.min(88, midX + (midX < 50 ? 11 : -11)));
+      const ctrlY = Math.max(8, Math.min(114, midY - 4));
+      const isDestUnlocked = this.sm.isWaterUnlocked(inspected.id);
+      routeSvgHtml = `
+        <svg class="qx-atlas-route-svg" viewBox="0 0 100 120" preserveAspectRatio="none" aria-hidden="true">
+          <path
+            class="qx-atlas-route-glow"
+            d="M ${ax} ${ay} Q ${ctrlX} ${ctrlY} ${bx} ${by}"
+          />
+          <path
+            class="qx-atlas-route-line ${isDestUnlocked ? '' : 'is-preview'}"
+            d="M ${ax} ${ay} Q ${ctrlX} ${ctrlY} ${bx} ${by}"
+          />
+          <circle cx="${ax}" cy="${ay}" r="1.45" fill="#A63726" stroke="#FAF2DF" stroke-width="0.55" />
+          <circle cx="${bx}" cy="${by}" r="1.6" fill="#E3BE6F" stroke="#173E3B" stroke-width="0.5" />
+        </svg>
       `;
     }
 
-    const nodesSvg = WATERS.map((w, idx) => {
+    // 3. 七处地标完整热区与牌签（均 >= 44×44 CSS px，键盘 Tab/Enter 可选；朱砂签仅限当前泊地，选中另加细金边，未开放用淡墨小印）
+    const markersHtml = WATERS.map((w) => {
+      const pos = w.atlasPos || { x: 50, y: 50, labelOffsetY: 5 };
       const unlocked = this.sm.isWaterUnlocked(w.id);
       const isCur = w.id === curId;
       const isSel = w.id === inspected.id;
-      const { x, y } = w.mapPos;
-      const isFinalBoss = w.id === 'guixu';
-
-      if (unlocked) {
-        return `
-          <g class="map-node unlocked ${isSel ? 'selected' : ''}" data-inspect-water="${w.id}" style="cursor:pointer;">
-            <circle cx="${x}" cy="${y}" r="${isCur ? 30 : 25}" fill="${w.palette.accent}" opacity="0.2" />
-            ${isCur ? `<circle cx="${x}" cy="${y}" r="24" fill="none" stroke="#C9A45C" stroke-width="1.8" stroke-dasharray="4 3" class="map-pulse-ring" />` : ''}
-            ${isSel ? `<circle cx="${x}" cy="${y}" r="21" fill="none" stroke="#FAF2DF" stroke-width="2.2" />` : ''}
-            <circle cx="${x}" cy="${y}" r="15" fill="${w.palette.waterTop || '#24665A'}" stroke="#C9A45C" stroke-width="2" />
-            ${
-              isCur
-                ? `<path d="M ${x - 1} ${y - 7} L ${x + 7} ${y + 2} L ${x - 1} ${y + 2} Z M ${x - 7} ${y + 4} L ${x + 7} ${y + 4} L ${x + 4} ${y + 7} L ${x - 4} ${y + 7} Z" fill="#FAF2DF" />`
-                : `<path d="M ${x - 8} ${y + 3} Q ${x - 2} ${y - 7} ${x + 2} ${y - 1} Q ${x + 5} ${y - 5} ${x + 9} ${y + 3} Z" fill="#173E3B" opacity="0.78" />`
-            }
-            <rect x="${x - 39}" y="${y + 18}" width="78" height="19" rx="9" fill="rgba(16, 43, 50, 0.9)" stroke="rgba(201,164,92,0.62)" stroke-width="1" />
-            <text x="${x}" y="${y + 31}" text-anchor="middle" fill="#FAF2DF" font-size="11" font-weight="700">${w.name}</text>
-          </g>
-        `;
-      }
-
-      const cloudR = isFinalBoss ? 52 : 40;
-      const labelText = idx >= 2 ? `迷雾 · ${w.name.slice(0, 4)}` : `阴影 · ${w.name}`;
+      const isNext = w.id === nextLockedId;
+      const plaqueTop = pos.y + (pos.labelOffsetY ?? 5);
+      const stateClass = isCur ? 'is-current' : unlocked ? 'is-unlocked' : isNext ? 'is-locked is-next' : 'is-locked';
+      const statusAria = isCur ? '当前泊地' : unlocked ? '已开辟' : '未开放';
       return `
-        <g class="map-node locked ${isSel ? 'selected' : ''}" data-inspect-water="${w.id}" style="cursor:pointer;">
-          <g filter="url(#ink-shadow-blur)" opacity="0.96">
-            <ellipse cx="${x}" cy="${y + 2}" rx="${cloudR + 18}" ry="${cloudR * 0.78}" fill="#050e12" />
-            <circle cx="${x - 26}" cy="${y - 4}" r="${cloudR * 0.6}" fill="#07141a" />
-            <circle cx="${x + 26}" cy="${y - 3}" r="${cloudR * 0.56}" fill="#061217" />
-          </g>
-          ${isSel ? `<circle cx="${x}" cy="${y}" r="22" fill="none" stroke="rgba(201,164,92,0.75)" stroke-width="1.8" stroke-dasharray="4 3" />` : ''}
-          <circle cx="${x}" cy="${y}" r="14" fill="#102B32" stroke="rgba(138, 191, 190, 0.36)" stroke-width="1.5" />
-          <text x="${x}" y="${y + 4}" text-anchor="middle" fill="rgba(250, 242, 223, 0.78)" font-size="11" font-family="Songti SC, serif">${isFinalBoss ? '渊' : '封'}</text>
-          <rect x="${x - 46}" y="${y + 18}" width="92" height="19" rx="9" fill="rgba(8, 19, 24, 0.88)" stroke="rgba(255,255,255,0.14)" stroke-width="1" />
-          <text x="${x}" y="${y + 31}" text-anchor="middle" fill="rgba(200, 221, 229, 0.72)" font-size="10.5" font-weight="600">${labelText}</text>
-        </g>
+        <button
+          type="button"
+          class="qx-atlas-hotspot ${stateClass} ${isSel ? 'is-selected' : ''}"
+          data-inspect-water="${w.id}"
+          style="left:${pos.x}%;top:${pos.y}%;"
+          aria-label="${w.name}（${statusAria}，0-${w.maxDepth}米）"
+          aria-pressed="${isSel ? 'true' : 'false'}"
+        ></button>
+        <button
+          type="button"
+          class="qx-atlas-pin ${stateClass} ${isSel ? 'is-selected' : ''}"
+          data-inspect-water="${w.id}"
+          style="left:${pos.x}%;top:${plaqueTop}%;"
+          aria-label="选择${w.name}（${statusAria}）"
+          aria-pressed="${isSel ? 'true' : 'false'}"
+        >
+          <span class="qx-atlas-pin-tag">${w.name}</span>
+        </button>
       `;
     }).join('');
 
@@ -1607,7 +1654,7 @@ export class TownUIController {
 
     let detailActionHtml = '';
     if (insIsCur) {
-      detailActionHtml = `<button class="qx-btn-red full" id="btn-map-sail-now">当前锚地 · 立即出航</button>`;
+      detailActionHtml = `<button class="qx-btn-red full" id="btn-map-sail-now">当前泊地 · 立即出航</button>`;
     } else if (insUnlocked) {
       detailActionHtml = `<button class="qx-btn-jade full" data-pick-water="${inspected.id}">起锚前往【${inspected.name}】</button>`;
     } else {
@@ -1620,40 +1667,17 @@ export class TownUIController {
       <div class="qx-sub-page qx-anim-in">
         ${this.renderSubPageHeader(`山海舆图 (${unlockedCount}/${WATERS.length})`)}
         <div class="qx-sub-scroll">
-          <div class="sea-chart-frame qx-chart-frame">
-            <svg viewBox="0 0 360 432" class="sea-chart-svg" role="img" aria-label="山海垂钓舆图">
-              <defs>
-                <linearGradient id="chart-sea-grad" x1="0" y1="1" x2="0" y2="0">
-                  <stop offset="0%" stop-color="#19343b" />
-                  <stop offset="45%" stop-color="#102B32" />
-                  <stop offset="82%" stop-color="#0d1926" />
-                  <stop offset="100%" stop-color="#080e17" />
-                </linearGradient>
-                <filter id="ink-shadow-blur" x="-40%" y="-40%" width="180%" height="180%">
-                  <feGaussianBlur stdDeviation="8" />
-                </filter>
-                <pattern id="wave-tex" width="44" height="22" patternUnits="userSpaceOnUse">
-                  <path d="M0 11 Q11 5 22 11 T44 11" fill="none" stroke="rgba(210, 232, 226, 0.055)" stroke-width="1" />
-                </pattern>
-              </defs>
-              <rect x="0" y="0" width="360" height="432" rx="10" fill="url(#chart-sea-grad)" />
-              <rect x="0" y="0" width="360" height="432" rx="10" fill="url(#wave-tex)" />
-              <path d="M0 432 L0 330 Q48 345 64 388 Q96 410 148 432 Z" fill="rgba(78, 108, 96, 0.28)" />
-              <path d="M360 432 L360 280 Q320 302 314 354 Q306 396 272 432 Z" fill="rgba(50, 74, 76, 0.24)" />
-              <g transform="translate(318, 392)" opacity="0.65">
-                <circle r="20" fill="rgba(16,43,50,0.55)" stroke="#C9A45C" stroke-width="1" />
-                <path d="M0 -15 L3.5 -3.5 L15 0 L3.5 3.5 L0 15 L-3.5 3.5 L-15 0 L-3.5 -3.5 Z" fill="#C9A45C" opacity="0.72" />
-                <text x="0" y="-23" text-anchor="middle" fill="#C9A45C" font-size="9">北溟</text>
-              </g>
-              <g transform="translate(26, 28)" opacity="0.88">
-                <rect x="-12" y="-12" width="24" height="54" rx="4" fill="#A63726" stroke="#FAF2DF" stroke-width="1" />
-                <text x="0" y="3" text-anchor="middle" fill="#FAF2DF" font-size="11" font-family="Songti SC, serif">山</text>
-                <text x="0" y="17" text-anchor="middle" fill="#FAF2DF" font-size="11" font-family="Songti SC, serif">海</text>
-                <text x="0" y="31" text-anchor="middle" fill="#FAF2DF" font-size="11" font-family="Songti SC, serif">图</text>
-              </g>
-              ${routeSegmentsSvg}
-              ${nodesSvg}
-            </svg>
+          <div class="qx-atlas-stage" role="region" aria-label="七水域青绿山水舆图">
+            <img
+              class="qx-atlas-img"
+              src="${atlasUrl}"
+              alt="山海垂钓七水域青绿山水舆图"
+              decoding="async"
+              onerror="this.parentElement.classList.add('img-failed');this.style.display='none';"
+            />
+            ${mistLayersHtml}
+            ${routeSvgHtml}
+            ${markersHtml}
           </div>
 
           <div class="qx-map-detail">
@@ -1663,11 +1687,11 @@ export class TownUIController {
                 <span class="qx-meta-muted">${inspected.subtitle}</span>
               </div>
               <span class="${insIsCur ? 'qx-red-tag' : insUnlocked ? 'qx-jade-tag' : 'qx-rar-badge'}">
-                ${insIsCur ? '当前锚地' : insUnlocked ? '已开辟' : '未解锁'}
+                ${insIsCur ? '当前泊地' : insUnlocked ? '已开辟' : `需【${reqBoat}】`}
               </span>
             </div>
             <div class="qx-ledger-desc" style="margin-top:6px;">水深 0–${inspected.maxDepth}m · 镇守：${
-              insUnlocked ? inspected.bossName : `阴影笼罩（传闻：${inspected.bossName}）`
+              insUnlocked ? inspected.bossName : `云雾笼罩（传闻：${inspected.bossName}）`
             }</div>
             <div class="qx-ledger-desc" style="margin-top:4px;">${inspected.description}</div>
             <div class="qx-ledger-desc" style="margin-top:4px;color:#24665A;">水文特性：${inspected.mechanicHint}</div>
@@ -1681,6 +1705,8 @@ export class TownUIController {
 
     this.elTownBody.querySelectorAll('[data-inspect-water]').forEach((node) => {
       node.addEventListener('click', () => {
+        if (this.selectedMapWaterId === node.dataset.inspectWater) return;
+        this.audio.playJig();
         this.selectedMapWaterId = node.dataset.inspectWater;
         this.renderTown();
       });
@@ -1705,6 +1731,7 @@ export class TownUIController {
     });
 
     document.getElementById('btn-go-amu')?.addEventListener('click', () => {
+      this.audio.playJig();
       this.activeTab = 'shops';
       this.selectedNpcId = 'amu';
       this.renderTown();

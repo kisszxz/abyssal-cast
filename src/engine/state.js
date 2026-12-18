@@ -2,7 +2,7 @@ import { RODS, BOATS, BACKPACKS, STORAGE_BOXES, BAITS, getBaitById } from '../co
 import { NPCS, getAffinityTier, getDiscountedPrice, getNpcById } from '../config/npcs.js';
 import { WATERS, getWaterById } from '../config/waters.js';
 import { getFishById } from '../config/fish.js';
-import { getPondTier } from '../config/pond.js';
+import { POND_TIERS, MAX_POND_LEVEL, getPondTier, getNextPondTier } from '../config/pond.js';
 import { isSpecialVariant, normalizeVariant, getVariantCodexKey } from '../config/variants.js';
 import { LUHUA_LEGEND_CONFIG } from '../config/luhua.js';
 import {
@@ -30,6 +30,8 @@ export function createFishInstanceId() {
 export function createDefaultPondState() {
   return {
     level: 0,
+    sceneLevel: 0,
+    lampExpandNoticed: false,
     fishes: [],
     unlockedDecors: {
       river_grass: true,
@@ -172,8 +174,23 @@ function normalizeLoadedState(parsed) {
     ...(rawPond.activeDecors && typeof rawPond.activeDecors === 'object' ? rawPond.activeDecors : {}),
   };
 
+  const rawLevel = Math.max(0, Math.min(MAX_POND_LEVEL, Math.floor(Number(rawPond.level) || 0)));
+  // 青溪别院 2.0 旧档迁移补发：若古灯已解锁但等级仍在 0，免费永久补发至 Lv.1 听雨荷塘（6 尾）
+  const backfilledLv1 = Boolean(unlockedDecors.pond_lamp && rawLevel < 1);
+  const finalLevel = backfilledLv1 ? 1 : rawLevel;
+  const hasExplicitScene = rawPond.sceneLevel !== undefined && rawPond.sceneLevel !== null && Number.isFinite(Number(rawPond.sceneLevel));
+  const finalSceneLevel = hasExplicitScene
+    ? Math.max(0, Math.min(finalLevel, Math.floor(Number(rawPond.sceneLevel))))
+    : finalLevel;
+  const lampExpandNoticed =
+    typeof rawPond.lampExpandNoticed === 'boolean'
+      ? rawPond.lampExpandNoticed
+      : !backfilledLv1 && finalLevel >= 1;
+
   const pond = {
-    level: Math.max(0, Number(rawPond.level) || 0),
+    level: finalLevel,
+    sceneLevel: finalSceneLevel,
+    lampExpandNoticed,
     fishes: pondFishes,
     unlockedDecors,
     activeDecors,
@@ -946,10 +963,29 @@ export class GameStateManager {
     if (!this.state.pond || typeof this.state.pond !== 'object') {
       this.state.pond = createDefaultPondState();
     }
-    if (!Array.isArray(this.state.pond.fishes)) {
-      this.state.pond.fishes = [];
+    const pond = this.state.pond;
+    if (!Array.isArray(pond.fishes)) {
+      pond.fishes = [];
     }
-    return this.state.pond;
+    pond.level = Math.max(0, Math.min(MAX_POND_LEVEL, Math.floor(Number(pond.level) || 0)));
+    if (pond.unlockedDecors?.pond_lamp && pond.level < 1) {
+      pond.level = 1;
+      if (pond.sceneLevel === undefined || pond.sceneLevel === null || pond.sceneLevel === 0) {
+        pond.sceneLevel = 1;
+      }
+      if (typeof pond.lampExpandNoticed !== 'boolean') {
+        pond.lampExpandNoticed = false;
+      }
+    }
+    if (pond.sceneLevel === undefined || pond.sceneLevel === null || !Number.isFinite(Number(pond.sceneLevel))) {
+      pond.sceneLevel = pond.level;
+    } else {
+      pond.sceneLevel = Math.max(0, Math.min(pond.level, Math.floor(Number(pond.sceneLevel))));
+    }
+    if (typeof pond.lampExpandNoticed !== 'boolean') {
+      pond.lampExpandNoticed = pond.level >= 1;
+    }
+    return pond;
   }
 
   getPondState() {
@@ -960,8 +996,226 @@ export class GameStateManager {
     return getPondTier(this.ensurePondState().level);
   }
 
+  getNextPondTierInfo() {
+    return getNextPondTier(this.ensurePondState().level);
+  }
+
+  getPondSceneLevel() {
+    return this.ensurePondState().sceneLevel;
+  }
+
+  getPondSceneTierInfo() {
+    return getPondTier(this.getPondSceneLevel());
+  }
+
   getPondCapacity() {
     return this.getPondTierInfo().capacity;
+  }
+
+  getDiscoveredSpeciesCount() {
+    return Object.keys(this.state.codex || {}).length;
+  }
+
+  /** 若旧档补发了点灯扩容且尚未弹出首次提示，消费一次提示标记 */
+  consumePondLampExpandNotice() {
+    const pond = this.ensurePondState();
+    if (pond.level >= 1 && pond.unlockedDecors?.pond_lamp && !pond.lampExpandNoticed) {
+      pond.lampExpandNoticed = true;
+      if (this.persist) {
+        this.saveToSlot(this.activeSlot);
+      }
+      return true;
+    }
+    return false;
+  }
+
+  /** 校验庭院下一级扩建条件（供预览弹窗与确认重验复用） */
+  checkPondUpgradeStatus(expectedNextLevel = null) {
+    const pond = this.ensurePondState();
+    const curLevel = pond.level;
+    const nextLevel = curLevel + 1;
+    const nextTier = POND_TIERS[nextLevel] || null;
+    const curTier = getPondTier(curLevel);
+    const speciesHave = this.getDiscoveredSpeciesCount();
+    const distinctInPond = new Set(pond.fishes.map((f) => f.fishId)).size;
+
+    if (!nextTier) {
+      return {
+        canUpgrade: false,
+        code: 'MAX_LEVEL',
+        curTier,
+        nextTier: null,
+        speciesHave,
+        speciesNeed: 0,
+        speciesShort: 0,
+        cost: 0,
+        goldHave: this.state.gold,
+        goldShort: 0,
+        distinctInPond,
+        msg: '青溪别院已达满级【蓬莱仙境】（20 尾）。',
+      };
+    }
+
+    if (expectedNextLevel != null && Number(expectedNextLevel) !== nextLevel) {
+      return {
+        canUpgrade: false,
+        code: 'LEVEL_MISMATCH',
+        curTier,
+        nextTier,
+        speciesHave,
+        speciesNeed: nextTier.species || 0,
+        speciesShort: Math.max(0, (nextTier.species || 0) - speciesHave),
+        cost: nextTier.cost || 0,
+        goldHave: this.state.gold,
+        goldShort: Math.max(0, (nextTier.cost || 0) - this.state.gold),
+        distinctInPond,
+        msg: '庭院等级状态已变更，请重新核对后再操作。',
+      };
+    }
+
+    if (nextTier.requiresLampUnlocked) {
+      return {
+        canUpgrade: false,
+        code: 'REQUIRES_LAMP',
+        curTier,
+        nextTier,
+        speciesHave,
+        speciesNeed: 0,
+        speciesShort: 0,
+        cost: 0,
+        goldHave: this.state.gold,
+        goldShort: 0,
+        distinctInPond,
+        msg: `需三种不同鱼类同池点亮苔石古灯后免费扩建至 ${nextTier.capacity} 尾（当前 ${distinctInPond}/3 种）。`,
+      };
+    }
+
+    const speciesNeed = nextTier.species || 0;
+    const speciesShort = Math.max(0, speciesNeed - speciesHave);
+    const cost = nextTier.cost || 0;
+    const goldShort = Math.max(0, cost - this.state.gold);
+
+    if (speciesShort > 0) {
+      return {
+        canUpgrade: false,
+        code: 'INSUFFICIENT_SPECIES',
+        curTier,
+        nextTier,
+        speciesHave,
+        speciesNeed,
+        speciesShort,
+        cost,
+        goldHave: this.state.gold,
+        goldShort,
+        distinctInPond,
+        msg: `鱼谱物种尚缺 ${speciesShort} 种（已收录 ${speciesHave}/${speciesNeed} 种）。`,
+      };
+    }
+    if (goldShort > 0) {
+      return {
+        canUpgrade: false,
+        code: 'INSUFFICIENT_GOLD',
+        curTier,
+        nextTier,
+        speciesHave,
+        speciesNeed,
+        speciesShort,
+        cost,
+        goldHave: this.state.gold,
+        goldShort,
+        distinctInPond,
+        msg: `铜钱不足，扩建【${nextTier.name}】需 ${cost} 文（尚缺 ${goldShort} 文）。`,
+      };
+    }
+
+    return {
+      canUpgrade: true,
+      code: 'OK',
+      curTier,
+      nextTier,
+      speciesHave,
+      speciesNeed,
+      speciesShort: 0,
+      cost,
+      goldHave: this.state.gold,
+      goldShort: 0,
+      distinctInPond,
+      msg: '条件齐备，可立即扩建。',
+    };
+  }
+
+  /**
+   * 原子执行庭院扩建（Lv.1->Lv.2->Lv.3->Lv.4）：
+   * - 防连点锁 + 预期等级重验 + 物种与余额重验；
+   * - 扣款、等级永久扩容、默认切换至新景在同一笔原子存档中完成；
+   * - 写入失败完整回滚。
+   */
+  upgradePond(expectedNextLevel = null) {
+    if (this._pondUpgradeLock) {
+      return { ok: false, code: 'BUSY', msg: '正在处理扩建，请稍候。' };
+    }
+    this._pondUpgradeLock = true;
+    try {
+      const check = this.checkPondUpgradeStatus(expectedNextLevel);
+      if (!check.canUpgrade) {
+        return { ok: false, code: check.code, msg: check.msg };
+      }
+
+      const pond = this.ensurePondState();
+      const nextTier = check.nextTier;
+      const prevGold = this.state.gold;
+      const prevLevel = pond.level;
+      const prevSceneLevel = pond.sceneLevel;
+      const prevNoticed = pond.lampExpandNoticed;
+
+      this.state.gold -= nextTier.cost;
+      pond.level = nextTier.level;
+      pond.sceneLevel = nextTier.level; // 升级默认展示新景
+      pond.lampExpandNoticed = true;
+
+      const commit = this.commitOrRollback(() => {
+        this.state.gold = prevGold;
+        pond.level = prevLevel;
+        pond.sceneLevel = prevSceneLevel;
+        pond.lampExpandNoticed = prevNoticed;
+      });
+      if (!commit.ok) return { ok: false, code: 'SAVE_FAILED', msg: commit.msg };
+
+      return {
+        ok: true,
+        tier: nextTier,
+        goldAfter: this.state.gold,
+        msg: `别院已扩建为【${nextTier.name}】，容鱼上限永久升至 ${nextTier.capacity} 尾！`,
+      };
+    } finally {
+      this._pondUpgradeLock = false;
+    }
+  }
+
+  /**
+   * 免费切换庭院外观（仅修改 sceneLevel，绝不改变等级与容鱼上限）
+   */
+  setPondSceneLevel(targetLevel) {
+    const pond = this.ensurePondState();
+    const lv = Math.floor(Number(targetLevel));
+    if (!Number.isFinite(lv) || lv < 0 || lv > pond.level) {
+      return { ok: false, code: 'LOCKED_SCENE', msg: '该庭院景致尚未解锁。' };
+    }
+    if (pond.sceneLevel === lv) {
+      return { ok: true, sceneLevel: lv, tier: getPondTier(lv), unchanged: true };
+    }
+    const prevSceneLevel = pond.sceneLevel;
+    pond.sceneLevel = lv;
+    const commit = this.commitOrRollback(() => {
+      pond.sceneLevel = prevSceneLevel;
+    });
+    if (!commit.ok) return { ok: false, code: 'SAVE_FAILED', msg: commit.msg };
+    return {
+      ok: true,
+      sceneLevel: lv,
+      tier: getPondTier(lv),
+      msg: `已切换庭院景致为【${getPondTier(lv).name}】（容量仍为 ${this.getPondCapacity()} 尾）。`,
+    };
   }
 
   matchFishItem(item, idOrUid) {
@@ -1027,6 +1281,9 @@ export class GameStateManager {
     const prevUnlocked = { ...pond.unlockedDecors };
     const prevActive = { ...pond.activeDecors };
     const prevTotalPlaced = pond.totalPlacedEver || 0;
+    const prevLevel = pond.level;
+    const prevSceneLevel = pond.sceneLevel;
+    const prevLampExpandNoticed = pond.lampExpandNoticed;
 
     const [item] = list.splice(idx, 1);
     // 再次校验实例 ID 唯一性
@@ -1044,11 +1301,21 @@ export class GameStateManager {
       pond.activeDecors.pond_lotus = true;
       newlyUnlockedDecors.push('pond_lotus');
     }
+    // 严格按 speciesId (fishId) 去重计种，同种异变不重复计种
     const distinctSpecies = new Set(pond.fishes.map((f) => f.fishId)).size;
-    if (!pond.unlockedDecors.pond_lamp && distinctSpecies >= 3) {
-      pond.unlockedDecors.pond_lamp = true;
-      pond.activeDecors.pond_lamp = true;
-      newlyUnlockedDecors.push('pond_lamp');
+    let autoExpandedToLv1 = false;
+    if (distinctSpecies >= 3) {
+      if (!pond.unlockedDecors.pond_lamp) {
+        pond.unlockedDecors.pond_lamp = true;
+        pond.activeDecors.pond_lamp = true;
+        newlyUnlockedDecors.push('pond_lamp');
+      }
+      if (pond.level < 1) {
+        pond.level = 1;
+        pond.sceneLevel = 1;
+        pond.lampExpandNoticed = true;
+        autoExpandedToLv1 = true;
+      }
     }
 
     const commit = this.commitOrRollback(() => {
@@ -1058,6 +1325,9 @@ export class GameStateManager {
       pond.unlockedDecors = prevUnlocked;
       pond.activeDecors = prevActive;
       pond.totalPlacedEver = prevTotalPlaced;
+      pond.level = prevLevel;
+      pond.sceneLevel = prevSceneLevel;
+      pond.lampExpandNoticed = prevLampExpandNoticed;
     });
     if (!commit.ok) return commit;
 
@@ -1066,8 +1336,11 @@ export class GameStateManager {
       item,
       fromSource: source,
       newlyUnlockedDecors,
+      autoExpandedToLv1,
+      pondLevel: pond.level,
+      sceneLevel: pond.sceneLevel,
       pondCount: pond.fishes.length,
-      pondCapacity: cap,
+      pondCapacity: this.getPondCapacity(),
     };
   }
 

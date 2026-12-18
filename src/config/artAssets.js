@@ -2,7 +2,7 @@
 // 仅指向 WebP 线上资源；原始 PNG 不参与部署。后续替换美术或扩展独立水草/岩石素材仅需修改此文件。
 
 // 资源缓存版本号：升级美术包后递增，确保旧客户端刷新立即获取新图
-export const ASSET_CACHE_VERSION = 'v5.1';
+export const ASSET_CACHE_VERSION = 'v5.3';
 
 export function withAssetVersion(src) {
   if (!src || src.startsWith('data:')) return src;
@@ -79,12 +79,26 @@ export const ART_ASSETS = {
       laolu: { key: 'tackle', src: './assets/scenes/shops/tackle.webp' },
       amu: { key: 'boat', src: './assets/scenes/shops/boat.webp' },
     },
+    // 「山海行舟」山海舆图青绿山水长卷 (1145×1374, 5:6)
+    atlas: {
+      src: './assets/scenes/atlas.webp',
+      naturalW: 1145,
+      naturalH: 1374,
+    },
     pond: {
       qingxi: {
         src: './assets/pond/qingxi-pond.webp',
         configUrl: './assets/pond/pond.json',
         naturalW: 941,
         naturalH: 1672,
+        // 青溪别院 2.0 五级景致底图（按当前外观懒加载）
+        tierBackdrops: {
+          0: './assets/pond/qingxi-pond.webp',
+          1: './assets/pond/pond-lv1.webp',
+          2: './assets/pond/pond-lv2.webp',
+          3: './assets/pond/pond-lv3.webp',
+          4: './assets/pond/pond-lv4.webp',
+        },
         layers: {
           river_grass: './assets/pond/river-grass.webp',
           pond_lotus: './assets/pond/pond-lotus.webp',
@@ -190,13 +204,17 @@ export const ART_ASSETS = {
       },
     },
     canopy_skiff: {
-      src: './assets/boats/canopy_skiff.webp',
-      drawW: 312,
-      waterlineV: 0.83,
-      rodMount: { u: 0.745, v: 0.56 },
+      src: './assets/boats/wupeng.webp',
+      drawW: 300,
+      waterlineV: 0.82,
+      needsIndependentAngler: true,
+      seatAnchor: { u: 0.565, v: 0.68 },
+      rodMount: { u: 0.64, v: 0.48 },
+      cabinGlow: { u: 0.382, v: 0.45 },
       lantern: {
-        center: { u: 0.81, v: 0.47 },
-        glowColor: 'rgba(255, 162, 88, 0.74)',
+        center: { u: 0.954, v: 0.36 },
+        glowColor: 'rgba(255, 174, 88, 0.84)',
+        builtIn: true,
       },
     },
     wave_breaker: {
