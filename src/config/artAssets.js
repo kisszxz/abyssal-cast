@@ -1,6 +1,14 @@
 // 集中美术资源配置中心（Centralized Art Asset Registry）
 // 仅指向 WebP 线上资源；原始 PNG 不参与部署。后续替换美术或扩展独立水草/岩石素材仅需修改此文件。
 
+// 资源缓存版本号：升级美术包后递增，确保旧客户端刷新立即获取新图
+export const ASSET_CACHE_VERSION = 'v5.1';
+
+export function withAssetVersion(src) {
+  if (!src || src.startsWith('data:')) return src;
+  return src.includes('?') ? `${src}&v=${ASSET_CACHE_VERSION}` : `${src}?v=${ASSET_CACHE_VERSION}`;
+}
+
 export const ART_PALETTE = {
   inkCyan: '#102B32',
   jade: '#287C72',
@@ -54,7 +62,22 @@ export const ART_ASSETS = {
         naturalW: 1052,
         naturalH: 1494,
         fallbackZones: TOWN_FALLBACK_ZONES,
+        // 木质竖匾相对地图的牌心横坐标与顶边纵坐标 (0..1)
+        plaqueAnchors: {
+          tea: { u: 0.197, v: 0.146, shortLabel: '茶楼' },
+          home: { u: 0.808, v: 0.159, shortLabel: '别院' },
+          tackle: { u: 0.169, v: 0.437, shortLabel: '渔具铺' },
+          boat: { u: 0.808, v: 0.408, shortLabel: '船坊' },
+          quests: { u: 0.205, v: 0.652, shortLabel: '悬赏' },
+          depart: { u: 0.708, v: 0.776, shortLabel: '渡口' },
+        },
       },
+    },
+    // 青溪古镇三家店铺 2:1 实景横图（人像在右，左侧柔白洗淡承接竖排店名与姓名印）
+    shops: {
+      linniang: { key: 'tea', src: './assets/scenes/shops/tea.webp' },
+      laolu: { key: 'tackle', src: './assets/scenes/shops/tackle.webp' },
+      amu: { key: 'boat', src: './assets/scenes/shops/boat.webp' },
     },
     pond: {
       qingxi: {
@@ -69,6 +92,21 @@ export const ART_ASSETS = {
         },
         fallbackConfig: POND_FALLBACK_CONFIG,
       },
+    },
+    // V5「芦花幽泽 · 一苇渡秋」独立双底图与六层透明装饰配置（源自 manifest.json）
+    luhua: {
+      referenceFrame: [1000, 1476],
+      waterline: 0.323,
+      surface: './assets/scenes/luhua/surface.webp',
+      depth: './assets/scenes/luhua/depth.webp',
+      layers: [
+        { key: 'egret', src: './assets/scenes/luhua/egret.webp', box: [0.58, 0.127, 0.11], anchor: [0.5, 0.5], opacity: 1, zGroup: 'sky' },
+        { key: 'roots', src: './assets/scenes/luhua/roots.webp', box: [0.08, 0.324, 0.18], anchor: [0.5, 0.2], opacity: 0.57, zGroup: 'underwater_back', clipUnderwater: true },
+        { key: 'driftwood', src: './assets/scenes/luhua/driftwood.webp', box: [0.86, 0.987, 0.39], anchor: [0.5, 1], opacity: 0.78, zGroup: 'underwater_back' },
+        { key: 'reeds-left', src: './assets/scenes/luhua/reeds-left.webp', box: [0.042, 0.328, 0.17], anchor: [0.5, 1], opacity: 1, zGroup: 'surface_mid', swayPivotBottom: true },
+        { key: 'reeds-right', src: './assets/scenes/luhua/reeds-right.webp', box: [0.958, 0.332, 0.27], anchor: [0.5, 1], opacity: 1, zGroup: 'surface_mid', swayPivotBottom: true },
+        { key: 'lotus', src: './assets/scenes/luhua/lotus.webp', box: [0.73, 0.3, 0.087], anchor: [0.5, 0.5], opacity: 0.94, zGroup: 'surface_mid', floatSurface: true },
+      ],
     },
   },
 
@@ -105,7 +143,12 @@ export const ART_ASSETS = {
         fore: [],
       },
     },
-    luhua: { backdrop: null, preserveSeabedArt: false, props: { mid: [], fore: [] } },
+    luhua: {
+      backdrop: './assets/scenes/luhua/depth.webp',
+      preserveSeabedArt: true, // 保留左下暗洞口与河床泥沙，不被旧黑块覆盖
+      parallax: 0.18,
+      props: { mid: [], fore: [] },
+    },
     shanhu: { backdrop: null, preserveSeabedArt: false, props: { mid: [], fore: [] } },
     chenchuan: { backdrop: null, preserveSeabedArt: false, props: { mid: [], fore: [] } },
     bingyuan: { backdrop: null, preserveSeabedArt: false, props: { mid: [], fore: [] } },
@@ -116,7 +159,7 @@ export const ART_ASSETS = {
   // 水面山水横卷
   waters: {
     qingxi: { src: './assets/waters/qingxi.webp' },
-    luhua: { src: './assets/waters/luhua.webp' },
+    luhua: { src: './assets/scenes/luhua/surface.webp' },
     shanhu: { src: './assets/waters/shanhu.webp' },
     chenchuan: { src: './assets/waters/chenchuan.webp' },
     bingyuan: { src: './assets/waters/bingyuan.webp' },
@@ -208,24 +251,24 @@ export const ART_ASSETS = {
     },
   },
 
-  // 49 种鱼类 WebP 精灵比例表
+  // 49 种鱼类 WebP 精灵比例表（白鲦细长留白略多，适度补足比例）
   fishScales: {
-    // 1. 青溪古渡 (7/7)
-    silver_minnow: 2.35,
-    qingxi_carp: 2.35,
-    mandarin_fish: 2.35,
-    crimson_koi: 2.35,
-    ink_catfish: 2.4,
-    golden_dragon_carp: 2.4,
-    glass_koi: 2.35,
-    // 2. 芦花幽泽 (7/7)
-    reed_loach: 2.35,
-    yellow_catfish: 2.35,
-    firefly_bream: 2.35,
-    amber_snakehead: 2.4,
-    moon_eel: 2.45,
-    ancient_shadow_catfish: 2.45,
-    firefly_silk_loach: 2.45,
+    // 1. 青溪古渡 (7/7 · V4.1 正式版精绘，768×384 朝左)
+    silver_minnow: 2.75,
+    qingxi_carp: 2.42,
+    mandarin_fish: 2.42,
+    crimson_koi: 2.42,
+    ink_catfish: 2.48,
+    golden_dragon_carp: 2.52,
+    glass_koi: 2.52,
+    // 2. 芦花幽泽 (7/7 · V5 正式版精绘，768×384 朝左)
+    reed_loach: 2.65,
+    yellow_catfish: 2.48,
+    firefly_bream: 2.42,
+    amber_snakehead: 2.52,
+    moon_eel: 2.72,
+    ancient_shadow_catfish: 2.62,
+    firefly_silk_loach: 2.68,
     // 3. 珊瑚蔚海 (7/7)
     reef_snapper: 2.35,
     striped_mackerel: 2.4,
@@ -267,10 +310,39 @@ export const ART_ASSETS = {
     kunpeng_beast: 2.65,
     astral_kun_spirit: 2.6,
   },
+  // V4.1 & V5 朝左新绘鱼种元数据（facingLeft: true + manifest.json 的 tailX + 专属摆动风格）
+  // 其余 35 种鱼维持原有朝右标准精灵，无需改动。
+  fishSpriteMeta: {
+    // 青溪古渡 (V4.1)
+    silver_minnow: { facingLeft: true, tailX: 0.82, packVersion: 'v4.1' },
+    qingxi_carp: { facingLeft: true, tailX: 0.79, packVersion: 'v4.1' },
+    mandarin_fish: { facingLeft: true, tailX: 0.77, packVersion: 'v4.1' },
+    crimson_koi: { facingLeft: true, tailX: 0.78, packVersion: 'v4.1' },
+    ink_catfish: { facingLeft: true, tailX: 0.81, packVersion: 'v4.1' },
+    golden_dragon_carp: { facingLeft: true, tailX: 0.78, packVersion: 'v4.1' },
+    glass_koi: { facingLeft: true, tailX: 0.7, packVersion: 'v4.1' },
+    // 芦花幽泽 (V5)
+    reed_loach: { facingLeft: true, tailX: 0.87, packVersion: 'v5.0' },
+    yellow_catfish: { facingLeft: true, tailX: 0.78, packVersion: 'v5.0' },
+    firefly_bream: { facingLeft: true, tailX: 0.71, packVersion: 'v5.0' },
+    amber_snakehead: { facingLeft: true, tailX: 0.84, packVersion: 'v5.0' },
+    moon_eel: { facingLeft: true, tailX: 0.42, swimStyle: 'eel', packVersion: 'v5.0' },
+    ancient_shadow_catfish: { facingLeft: true, tailX: 0.86, swimStyle: 'heavy', packVersion: 'v5.0' },
+    firefly_silk_loach: { facingLeft: true, tailX: 0.65, swimStyle: 'ribbon', packVersion: 'v5.0' },
+  },
   fishBasePath: './assets/fish',
 };
 
 export function getFishSrc(fishId) {
   if (!ART_ASSETS.fishScales[fishId]) return null;
   return `${ART_ASSETS.fishBasePath}/${fishId}.webp`;
+}
+
+export function getFishVersionedSrc(fishId) {
+  const raw = getFishSrc(fishId);
+  return raw ? withAssetVersion(raw) : null;
+}
+
+export function getFishSpriteMeta(fishId) {
+  return ART_ASSETS.fishSpriteMeta?.[fishId] || { facingLeft: false, tailX: 0.24 };
 }

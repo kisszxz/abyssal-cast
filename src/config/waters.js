@@ -47,11 +47,11 @@ export const WATERS = [
       hasWeeds: true,
       weedZone: { minM: 11, maxM: 17 },
     },
-    description: '暮色笼罩的古苇湿泽，中层水草丛生会拖慢鱼钩，深泽盘踞着百年玄鲶。',
+    description: '秋风芦影笼罩的古苇湿泽，中层水草丛生会拖慢鱼钩，玄泽深处盘踞着百年玄鲶。',
     layers: [
-      { id: 'shallow', name: '苇影层', minM: 0, maxM: 12 },
-      { id: 'mid', name: '缠草层', minM: 12, maxM: 24 },
-      { id: 'deep', name: '玄泽层', minM: 24, maxM: 36 },
+      { id: 'shallow', name: '芦影浅滩', minM: 0, maxM: 12 },
+      { id: 'mid', name: '琥珀幽潭', minM: 12, maxM: 24 },
+      { id: 'deep', name: '玄泽深处', minM: 24, maxM: 36 },
     ],
     palette: {
       skyTop: '#33293f',

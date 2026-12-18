@@ -3,7 +3,7 @@
 
 import { ART_ASSETS } from '../config/artAssets.js';
 import { POND_DECORATIONS } from '../config/pond.js';
-import { isSpecialVariant, getVariantMeta, resolveExclusiveSkin } from '../config/variants.js';
+import { isSpecialVariant, getVariantMeta } from '../config/variants.js';
 import { getFishById, RARITY_META } from '../config/fish.js';
 import { getWaterById } from '../config/waters.js';
 import { perfProfile } from '../engine/perf.js';
@@ -11,8 +11,9 @@ import { PondSimulation } from '../engine/pondSim.js';
 import { PondRenderer } from '../render/pondRenderer.js';
 import {
   preloadPondAssets,
-  loadPondConfig,
+  getPondBackdropEntry,
   getVariantFishThumbUrl,
+  isFishThumbFacingLeft,
 } from '../render/assetLoader.js';
 import { getFishIllustrationUrl } from '../render/fishArtist.js';
 import { ICONS, weatherIcon } from './icons.js';
@@ -37,6 +38,7 @@ export class PondUIController {
     this.elCountBadge = document.getElementById('pond-count-badge');
     this.elWeatherBadge = document.getElementById('pond-weather-badge');
     this.elEmptyHint = document.getElementById('pond-empty-hint');
+    this.elLoading = document.getElementById('pond-loading');
     this.elFishCard = document.getElementById('pond-fish-card');
     this.elDrawer = document.getElementById('pond-drawer');
     this.elDrawerBody = document.getElementById('pond-drawer-body');
@@ -46,6 +48,9 @@ export class PondUIController {
 
     this.active = false;
     this.viewOnly = false; // 静观模式（隐藏全部 UI）
+    this.bgReady = false;
+    this.bgFailed = false;
+    this.openToken = 0;
     this.editingRename = false;
     this.selectedInstanceId = null;
     this.rafId = null;
@@ -81,7 +86,7 @@ export class PondUIController {
       this.closeDrawer();
     });
 
-    // 画布点击：静观模式退出 / 点中池鱼弹出详情 / 点空水面荡起涟漪
+    // 画布点击：静观模式首击只恢复界面 / 点鱼优先打开信息 / 点空白水域保留涟漪并轻撒少量鱼食
     this.elCanvas?.addEventListener('pointerdown', (e) => {
       if (!this.active) return;
       e.preventDefault();
@@ -95,6 +100,7 @@ export class PondUIController {
         this.closeDrawer();
         return;
       }
+      if (!this.bgReady && !this.bgFailed) return;
 
       const rect = this.elCanvas.getBoundingClientRect();
       const nx = (e.clientX - rect.left) / Math.max(1, rect.width);
@@ -109,8 +115,8 @@ export class PondUIController {
         this.renderFishCard();
       } else {
         this.closeFishCard();
-        this.sim.spawnRipple(nx, ny, 0.068);
-        this.audio.tone(440, 0.09, 'sine', 0.06, 0);
+        const fed = this.sim.dropFood(nx, ny, { lowPower: perfProfile.lowPower });
+        this.audio.tone(fed ? 520 : 440, 0.08, 'sine', 0.055, 0);
       }
     });
 
@@ -120,9 +126,15 @@ export class PondUIController {
 
     window.addEventListener('keydown', (e) => {
       if (this.active && e.code === 'Escape') {
+        e.preventDefault();
+        e.stopImmediatePropagation();
         if (this.viewOnly) this.exitZenMode();
         else if (!this.elDrawer.classList.contains('hidden')) this.closeDrawer();
         else if (this.selectedInstanceId) this.closeFishCard();
+        else {
+          this.close();
+          this.callbacks.onReturnTown?.();
+        }
       }
     });
 
@@ -146,37 +158,62 @@ export class PondUIController {
     this.editingRename = false;
     this.selectedInstanceId = null;
     this.sim.selectedInstanceId = null;
+    const token = ++this.openToken;
 
     this.elOverlay.classList.remove('hidden', 'is-zen');
     this.elDrawer.classList.add('hidden');
     this.elFishCard.classList.add('hidden');
 
-    // 别院与现有天气环境音系统打通（采用柔和的水域环境声，保留雨声/古琴/虫鸣）
     const wth = this.callbacks.getWeather?.();
     this.audio.setWeatherAmbience?.(wth?.id || 'sunny');
     this.audio.setSceneMode?.('water');
 
-    // 按需懒加载庭院背景、透明图层与 pond.json
-    preloadPondAssets();
-    loadPondConfig().then((cfg) => {
-      if (cfg) {
-        this.sim.setConfig(cfg);
-        this.sim.syncFishes(this.sm.getPondState().fishes);
-      }
-    });
+    // 检查底图是否已 decode 就绪，未就绪前先展示雅致过渡遮罩，绝不先露出悬空灯光与水草！
+    const bgEntry = getPondBackdropEntry();
+    this.bgReady = Boolean(bgEntry.ready && bgEntry.img && !bgEntry.failed);
+    this.bgFailed = Boolean(bgEntry.failed);
+    this.syncLoadingBanner();
 
     this.syncFromState();
     this.fitFrame();
     this.startLoop();
+
+    preloadPondAssets({ priority: 'high' }).then(({ bgOk, config }) => {
+      // 防快速进出竞态：若已退出或开启了新一次进入，丢弃过期回调
+      if (!this.active || token !== this.openToken) return;
+      this.bgReady = Boolean(bgOk);
+      this.bgFailed = !bgOk;
+      if (config) {
+        this.sim.setConfig(config);
+        this.sim.syncFishes(this.sm.getPondState().fishes);
+      }
+      this.syncLoadingBanner();
+      if (!bgOk) {
+        this.callbacks.onToast?.('庭院底图加载失败，仍可使用放养管理与小院背箱');
+      }
+    });
+  }
+
+  syncLoadingBanner() {
+    if (!this.elLoading) return;
+    const showLoading = !this.bgReady && !this.bgFailed;
+    this.elLoading.classList.toggle('hidden', !showLoading);
+    if (this.elEmptyHint) {
+      const pond = this.sm.getPondState();
+      this.elEmptyHint.classList.toggle('hidden', showLoading || pond.fishes.length > 0);
+    }
   }
 
   close() {
     this.active = false;
     this.viewOnly = false;
+    this.openToken += 1;
     this.stopLoop();
     this.elOverlay.classList.add('hidden', 'is-zen');
     this.elDrawer.classList.add('hidden');
     this.elFishCard.classList.add('hidden');
+    this.elLoading?.classList.add('hidden');
+    this.callbacks.onZenChange?.(false);
   }
 
   enterZenMode() {
@@ -184,6 +221,7 @@ export class PondUIController {
     this.closeDrawer();
     this.closeFishCard();
     this.elOverlay.classList.add('is-zen');
+    this.callbacks.onZenChange?.(true);
     this.callbacks.onToast?.('静观模式 · 轻点画面任意处恢复界面');
     requestAnimationFrame(() => this.fitFrame());
   }
@@ -191,6 +229,7 @@ export class PondUIController {
   exitZenMode() {
     this.viewOnly = false;
     this.elOverlay.classList.remove('is-zen');
+    this.callbacks.onZenChange?.(false);
     requestAnimationFrame(() => this.fitFrame());
   }
 
@@ -258,6 +297,8 @@ export class PondUIController {
         pondState: this.sm.getPondState(),
         weather: wth,
         selectedId: this.selectedInstanceId,
+        bgReady: this.bgReady,
+        bgFailed: this.bgFailed,
       });
 
       this.rafId = requestAnimationFrame(tick);
@@ -292,7 +333,7 @@ export class PondUIController {
     const codexRec = this.sm.state.codex?.[item.fishId];
     const isVar = isSpecialVariant(item.variant);
     const varMeta = isVar ? getVariantMeta(item.variant) : null;
-    const exSkin = isVar ? resolveExclusiveSkin(item.fishId, item.variant) : null;
+    const flipThumb = isFishThumbFacingLeft(item.fishId, item.variant);
     const thumb = sp ? getVariantFishThumbUrl(sp.id, item.variant) || getFishIllustrationUrl(sp, 92, 46) : '';
     const displayName = item.nickname ? `${item.nickname}` : sp?.name || '灵鱼';
     const subSpecies = item.nickname
@@ -319,7 +360,7 @@ export class PondUIController {
     this.elFishCard.innerHTML = `
       <div class="pond-card-head">
         <div class="pond-card-left">
-          ${thumb ? `<img class="fish-thumb ${exSkin?.facingLeft ? 'flip-x' : ''}" src="${thumb}" alt="${sp?.name || ''}" decoding="async" />` : ''}
+          ${thumb ? `<img class="fish-thumb ${flipThumb ? 'flip-x' : ''}" src="${thumb}" alt="${sp?.name || ''}" decoding="async" />` : ''}
           <div>
             <div class="pond-card-name">
               <span class="rarity-tag" style="color:${meta.color};background:${meta.badgeBg}">${meta.label}</span>
@@ -432,12 +473,12 @@ export class PondUIController {
               const meta = RARITY_META[sp?.rarity || 'common'];
               const isVar = isSpecialVariant(item.variant);
               const varMeta = isVar ? getVariantMeta(item.variant) : null;
-              const exSkin = isVar ? resolveExclusiveSkin(item.fishId, item.variant) : null;
+              const flipThumb = isFishThumbFacingLeft(item.fishId, item.variant);
               const thumb = sp ? getVariantFishThumbUrl(sp.id, item.variant) || getFishIllustrationUrl(sp, 92, 46) : '';
               return `
                 <div class="fish-row">
                   <div class="fish-row-left">
-                    ${thumb ? `<img class="fish-thumb ${exSkin?.facingLeft ? 'flip-x' : ''}" src="${thumb}" alt="${sp?.name || ''}" decoding="async" />` : ''}
+                    ${thumb ? `<img class="fish-thumb ${flipThumb ? 'flip-x' : ''}" src="${thumb}" alt="${sp?.name || ''}" decoding="async" />` : ''}
                     <div>
                       <div class="fish-row-name">
                         <span class="rarity-tag" style="color:${meta.color};background:${meta.badgeBg}">${meta.label}</span>
@@ -470,12 +511,12 @@ export class PondUIController {
               const meta = RARITY_META[sp?.rarity || 'common'];
               const isVar = isSpecialVariant(item.variant);
               const varMeta = isVar ? getVariantMeta(item.variant) : null;
-              const exSkin = isVar ? resolveExclusiveSkin(item.fishId, item.variant) : null;
+              const flipThumb = isFishThumbFacingLeft(item.fishId, item.variant);
               const thumb = sp ? getVariantFishThumbUrl(sp.id, item.variant) || getFishIllustrationUrl(sp, 92, 46) : '';
               return `
                 <div class="fish-row">
                   <div class="fish-row-left">
-                    ${thumb ? `<img class="fish-thumb ${exSkin?.facingLeft ? 'flip-x' : ''}" src="${thumb}" alt="${sp?.name || ''}" decoding="async" />` : ''}
+                    ${thumb ? `<img class="fish-thumb ${flipThumb ? 'flip-x' : ''}" src="${thumb}" alt="${sp?.name || ''}" decoding="async" />` : ''}
                     <div>
                       <div class="fish-row-name">
                         <span class="rarity-tag" style="color:${meta.color};background:${meta.badgeBg}">${meta.label}</span>

@@ -5,10 +5,15 @@ Thumbs.db
 .env.*
 assets_raw/
 art/
+art-zips/
 art_v2/
 art_v3/
+art_v4_1/
+art_v5/
+art_town_kit/
 *.zip
 new-feature-design.md
+scripts/__pycache__/
 __pycache__/
 *.pyc
 node_modules/

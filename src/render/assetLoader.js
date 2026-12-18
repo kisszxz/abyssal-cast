@@ -1,12 +1,26 @@
-// 渐进式美术资源加载器（Progressive & Lazy Asset Loader）
-// 所有资源路径来自 src/config/artAssets.js；仅加载 WebP 线上资源，支持移动端懒加载与 Alpha 剪影缓存。
+// 渐进式美术资源加载器（Progressive, Decode-Gated & Lazy Asset Loader）
+// 所有资源路径来自 src/config/artAssets.js，统一附加缓存版本 ?v=v4.1。
+// 支持：复用加载中 Promise + img.decode() 就绪门控、朝左图一次性离屏翻转为统一朝右标准、
+// 整尾连续 Alpha 剪影（按水深变色，零竖缝）、专属 V3 异变图与离屏程序化异变缓存及失败回退。
 
-import { ART_ASSETS, getFishSrc } from '../config/artAssets.js';
+import {
+  ART_ASSETS,
+  getFishSrc,
+  getFishSpriteMeta,
+  withAssetVersion,
+} from '../config/artAssets.js';
 import { isSpecialVariant, resolveExclusiveSkin } from '../config/variants.js';
 
 const fishManifest = {};
 for (const [id, scaleMul] of Object.entries(ART_ASSETS.fishScales)) {
-  fishManifest[id] = { src: getFishSrc(id), scaleMul };
+  const sm = getFishSpriteMeta(id);
+  fishManifest[id] = {
+    src: getFishSrc(id),
+    scaleMul,
+    facingLeft: Boolean(sm.facingLeft),
+    tailX: sm.tailX ?? 0.24,
+    swimStyle: sm.swimStyle || 'normal',
+  };
 }
 
 export const ASSET_MANIFEST = {
@@ -19,35 +33,73 @@ export const ASSET_MANIFEST = {
 };
 
 const imageCache = new Map();
+const flippedFishCache = new Map();
 const silhouetteCache = new Map();
 const variantCanvasCache = new Map();
 const variantThumbCache = new Map();
 let townZonesPromise = null;
 let pondConfigPromise = null;
 
-function loadOne(key, src, { priority = 'auto' } = {}) {
-  if (!src) return { img: null, ready: false, failed: true };
+/** 加载并解码单张图像；重复调用相同 key 直接复用缓存与加载中的 Promise */
+function loadOne(key, rawSrc, { priority = 'auto' } = {}) {
+  if (!rawSrc) {
+    return { img: null, ready: false, failed: true, promise: Promise.resolve(null), listeners: [] };
+  }
   if (imageCache.has(key)) return imageCache.get(key);
-  const entry = { img: null, ready: false, failed: false, listeners: [] };
+
+  const src = withAssetVersion(rawSrc);
+  let resolvePromise;
+  const promise = new Promise((resolve) => {
+    resolvePromise = resolve;
+  });
+
+  const entry = {
+    key,
+    src,
+    img: null,
+    ready: false,
+    failed: false,
+    listeners: [],
+    promise,
+  };
   imageCache.set(key, entry);
-  if (typeof Image === 'undefined') return entry;
+
+  if (typeof Image === 'undefined') {
+    resolvePromise(null);
+    return entry;
+  }
 
   const img = new Image();
   img.decoding = 'async';
   if ('fetchPriority' in img && priority !== 'auto') {
     img.fetchPriority = priority;
   }
-  img.onload = () => {
+
+  const finishSuccess = () => {
+    if (entry.ready || entry.failed) return;
     entry.img = img;
     entry.ready = true;
     const cbs = entry.listeners;
     entry.listeners = [];
     for (const cb of cbs) cb(img);
+    resolvePromise(img);
   };
-  img.onerror = () => {
+
+  const finishFail = () => {
+    if (entry.ready || entry.failed) return;
     entry.failed = true;
     entry.listeners = [];
+    resolvePromise(null);
   };
+
+  img.onload = () => {
+    if (typeof img.decode === 'function') {
+      img.decode().then(finishSuccess).catch(finishSuccess);
+    } else {
+      finishSuccess();
+    }
+  };
+  img.onerror = finishFail;
   img.src = src;
   return entry;
 }
@@ -60,9 +112,40 @@ export function onAssetReady(entry, cb) {
   }
 }
 
+export function ensureImageDecoded(key, rawSrc, opts) {
+  const entry = loadOne(key, rawSrc, opts);
+  if (entry.ready && entry.img) return Promise.resolve(entry.img);
+  if (entry.failed) return Promise.resolve(null);
+  return entry.promise;
+}
+
+/** 水平翻转朝左原图至项目统一的朝右标准（+X 头部，-X 尾部） */
+function flipImageToFacingRight(img) {
+  if (typeof document === 'undefined') return null;
+  const w = Math.max(1, img.naturalWidth || img.width);
+  const h = Math.max(1, img.naturalHeight || img.height);
+  const off = document.createElement('canvas');
+  off.width = w;
+  off.height = h;
+  const octx = off.getContext('2d');
+  if (!octx) return null;
+  octx.translate(w, 0);
+  octx.scale(-1, 1);
+  octx.drawImage(img, 0, 0, w, h);
+  return off;
+}
+
+/** 将原始鱼精灵标准化为头朝右 Canvas/Image（缓存复用，零每帧开销） */
+function getNormalizedFishImage(fishId, img, meta) {
+  if (!meta?.facingLeft) return img;
+  if (flippedFishCache.has(fishId)) return flippedFishCache.get(fishId);
+  const flipped = flipImageToFacingRight(img);
+  if (flipped) flippedFishCache.set(fishId, flipped);
+  return flipped || img;
+}
+
 /**
- * 首屏最小化预加载：仅加载启动海报、当前水域（水面 + 水下底图）与当前船只。
- * 其余海域、鱼精灵、古镇场景全部按需懒加载，显著减轻移动端首屏流量与解码压力。
+ * 首屏最小化预加载：启动海报、当前水域与当前船只。
  */
 export function preloadEssentialAssets({ waterId = 'qingxi', boatId = 'wood_raft' } = {}) {
   const poster = ART_ASSETS.scenes.startPoster;
@@ -78,14 +161,34 @@ export function preloadEssentialAssets({ waterId = 'qingxi', boatId = 'wood_raft
   if (boatMeta?.src) loadOne(`boats:${boatId}`, boatMeta.src);
 }
 
-/** 空闲时温和预热当前水域的鱼精灵与透明装饰素材 */
+let activeWaterLoadToken = 0;
+
+/**
+ * 按水域懒加载：
+ * 1. 优先解码当前水域的 surface + depth 两张底图；
+ * 2. 底图就绪后校验 token（若已切换去其他水域则立刻取消过期回调）；
+ * 3. 再按需低优先级加载该水域专属透明装饰层（如芦花 6 层）和该水域鱼精灵。
+ */
 export function prewarmWaterAssets(waterId, fishIds = []) {
-  const run = () => {
-    const uw = ART_ASSETS.underwater[waterId];
-    if (uw?.backdrop) loadOne(`underwater:${waterId}`, uw.backdrop);
+  const token = ++activeWaterLoadToken;
+  const waterMeta = ART_ASSETS.waters[waterId];
+  const uw = ART_ASSETS.underwater[waterId];
+  const sceneCfg = ART_ASSETS.scenes[waterId];
+
+  const baseTasks = [];
+  if (waterMeta?.src) baseTasks.push(ensureImageDecoded(`waters:${waterId}`, waterMeta.src, { priority: 'high' }));
+  if (uw?.backdrop) baseTasks.push(ensureImageDecoded(`underwater:${waterId}`, uw.backdrop, { priority: 'high' }));
+
+  const loadSecondaries = () => {
+    if (token !== activeWaterLoadToken) return; // 切换地图后自动丢弃过期回调
     for (const group of ['mid', 'fore']) {
       for (const prop of uw?.props?.[group] || []) {
         if (prop?.src) loadOne(`prop:${prop.src}`, prop.src, { priority: 'low' });
+      }
+    }
+    if (Array.isArray(sceneCfg?.layers)) {
+      for (const layer of sceneCfg.layers) {
+        if (layer?.src) loadOne(`waterScene:${waterId}:${layer.key}`, layer.src, { priority: 'low' });
       }
     }
     for (const fid of fishIds) {
@@ -93,14 +196,39 @@ export function prewarmWaterAssets(waterId, fishIds = []) {
       if (meta?.src) loadOne(`fish:${fid}`, meta.src, { priority: 'low' });
     }
   };
-  if (typeof window !== 'undefined' && typeof window.requestIdleCallback === 'function') {
-    window.requestIdleCallback(run, { timeout: 1800 });
+
+  if (baseTasks.length > 0) {
+    Promise.all(baseTasks).then(() => {
+      if (token !== activeWaterLoadToken) return;
+      scheduleIdle(loadSecondaries, 600);
+    });
   } else {
-    setTimeout(run, 320);
+    scheduleIdle(loadSecondaries, 900);
+  }
+  return token;
+}
+
+export function getWaterSceneConfig(waterId) {
+  return ART_ASSETS.scenes?.[waterId] || null;
+}
+
+export function getWaterSceneLayerAsset(waterId, layerKey) {
+  const cfg = ART_ASSETS.scenes?.[waterId];
+  const layer = cfg?.layers?.find((l) => l.key === layerKey);
+  if (!layer?.src) return null;
+  const entry = loadOne(`waterScene:${waterId}:${layerKey}`, layer.src, { priority: 'low' });
+  // 单个装饰失败时安全返回 null，由渲染层静默跳过
+  return entry.ready && entry.img && !entry.failed ? entry.img : null;
+}
+
+export function scheduleIdle(fn, timeout = 1600) {
+  if (typeof window !== 'undefined' && typeof window.requestIdleCallback === 'function') {
+    window.requestIdleCallback(fn, { timeout });
+  } else {
+    setTimeout(fn, 280);
   }
 }
 
-// 保持旧函数名兼容
 export function preloadAllAssets() {
   preloadEssentialAssets();
 }
@@ -148,20 +276,42 @@ export function getWaterAsset(waterId) {
   return entry.ready && entry.img ? { img: entry.img, meta } : null;
 }
 
+/** 获取已标准化的头朝右基础鱼精灵，返回 { img, meta: { scaleMul, tailAnchor, facingLeft } } */
 export function getFishAsset(fishId) {
   const meta = fishManifest[fishId];
   if (!meta) return null;
   const entry = loadOne(`fish:${fishId}`, meta.src);
-  return entry.ready && entry.img ? { img: entry.img, meta } : null;
+  if (!entry.ready || !entry.img || entry.failed) return null;
+  const normImg = getNormalizedFishImage(fishId, entry.img, meta);
+  // 翻转后，头在右 (+X)，尾根在左 (0..1，越接近 0 越靠尾尖)
+  const tailAnchor = meta.facingLeft ? Math.max(0.12, Math.min(0.45, 1 - (meta.tailX ?? 0.78))) : meta.tailX ?? 0.24;
+  return {
+    img: normImg,
+    meta: { ...meta, tailAnchor },
+  };
 }
 
 export function getFishSpriteUrl(fishId) {
-  return fishManifest[fishId]?.src || null;
+  const raw = fishManifest[fishId]?.src;
+  return raw ? withAssetVersion(raw) : null;
+}
+
+/** 判断 DOM <img> 缩略图是否需要水平镜像 (.flip-x) 以统一头朝右观感 */
+export function isFishThumbFacingLeft(fishId, variant = 'normal') {
+  if (isSpecialVariant(variant)) {
+    const exSkin = resolveExclusiveSkin(fishId, variant);
+    if (exSkin) {
+      const entry = loadOne(`variant:koi:${variant}`, exSkin.src);
+      if (!entry.failed) return Boolean(exSkin.facingLeft);
+    }
+    // 程序化异变 DataURL 来自已翻转为朝右的离屏 Canvas，不需要再翻转！
+    return false;
+  }
+  return Boolean(fishManifest[fishId]?.facingLeft);
 }
 
 /**
- * 利用已加载鱼精灵的 Alpha 通道在离屏 Canvas 上生成并缓存墨青水墨剪影。
- * 遵循 art/README.md B 节：零额外图片，供未发现稀有/领主/神兽/秘珍鱼种使用。
+ * 整尾连续 Alpha 水墨剪影缓存（已基于标准化头朝右精灵生成；按水深墨青分层缓存，零分片竖缝）
  */
 export function getFishSilhouetteCanvas(fishId, tint = '#0b222a') {
   const cacheKey = `${fishId}:${tint}`;
@@ -170,8 +320,8 @@ export function getFishSilhouetteCanvas(fishId, tint = '#0b222a') {
   if (!asset || typeof document === 'undefined') return null;
 
   const { img } = asset;
-  const w = Math.max(1, img.naturalWidth);
-  const h = Math.max(1, img.naturalHeight);
+  const w = Math.max(1, img.naturalWidth || img.width);
+  const h = Math.max(1, img.naturalHeight || img.height);
   const off = document.createElement('canvas');
   off.width = w;
   off.height = h;
@@ -189,11 +339,46 @@ export function getFishSilhouetteCanvas(fishId, tint = '#0b222a') {
   return off;
 }
 
-/** 懒加载青溪古镇场景底图与热区 JSON（带容错回退） */
-export function preloadTownScene() {
+// ==================== 古镇场景预取与 decode 就绪门控 ====================
+
+export function getTownBackdropEntry() {
   const town = ART_ASSETS.scenes.town.qingxi;
-  if (town?.src) loadOne('scene:town:qingxi', town.src);
-  return loadTownZones();
+  return loadOne('scene:town:qingxi', town.src);
+}
+
+export function getTownBackdropUrl() {
+  return withAssetVersion(ART_ASSETS.scenes.town.qingxi.src);
+}
+
+/** 古镇空闲时预解码三家店铺 2:1 实景横图（复用缓存与加载中 Promise） */
+export function preloadShopScenes({ priority = 'low' } = {}) {
+  const shops = ART_ASSETS.scenes.shops || {};
+  return Promise.all(
+    Object.entries(shops).map(([npcId, meta]) =>
+      meta?.src ? ensureImageDecoded(`scene:shop:${npcId}`, meta.src, { priority }) : Promise.resolve(null)
+    )
+  );
+}
+
+export function getShopSceneUrl(npcId) {
+  const src = ART_ASSETS.scenes.shops?.[npcId]?.src;
+  return src ? withAssetVersion(src) : null;
+}
+
+export function getShopSceneEntry(npcId) {
+  const src = ART_ASSETS.scenes.shops?.[npcId]?.src;
+  return src ? loadOne(`scene:shop:${npcId}`, src) : null;
+}
+
+export function preloadTownScene({ priority = 'auto' } = {}) {
+  const town = ART_ASSETS.scenes.town.qingxi;
+  const imgPromise = town?.src ? ensureImageDecoded('scene:town:qingxi', town.src, { priority }) : Promise.resolve(null);
+  const zonesPromise = loadTownZones();
+  return Promise.all([imgPromise, zonesPromise]).then(([img, zones]) => ({
+    bgOk: Boolean(img),
+    img,
+    zones,
+  }));
 }
 
 export function loadTownZones() {
@@ -201,7 +386,7 @@ export function loadTownZones() {
   const town = ART_ASSETS.scenes.town.qingxi;
   townZonesPromise = (async () => {
     try {
-      const resp = await fetch(town.zonesUrl, { cache: 'default' });
+      const resp = await fetch(withAssetVersion(town.zonesUrl), { cache: 'default' });
       if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
       const data = await resp.json();
       if (Array.isArray(data) && data.length > 0) return data;
@@ -213,15 +398,27 @@ export function loadTownZones() {
   return townZonesPromise;
 }
 
-/** 按需懒加载青溪别院庭院背景、透明图层与 pond.json（首次进入小院触发，失败自动降级） */
-export function preloadPondAssets() {
+// ==================== 青溪别院预取与 decode 就绪门控 ====================
+
+export function preloadPondAssets({ priority = 'auto' } = {}) {
   const pond = ART_ASSETS.scenes.pond.qingxi;
-  if (!pond) return Promise.resolve(null);
-  if (pond.src) loadOne('scene:pond:backdrop', pond.src);
-  for (const [id, src] of Object.entries(pond.layers || {})) {
-    if (src) loadOne(`scene:pond:layer:${id}`, src);
-  }
-  return loadPondConfig();
+  if (!pond) return Promise.resolve({ bgOk: false, config: null });
+
+  const bgPromise = pond.src
+    ? ensureImageDecoded('scene:pond:backdrop', pond.src, { priority })
+    : Promise.resolve(null);
+  const layerPromises = Object.entries(pond.layers || {}).map(([id, src]) =>
+    ensureImageDecoded(`scene:pond:layer:${id}`, src, { priority: 'low' })
+  );
+  const cfgPromise = loadPondConfig();
+
+  // 底图与配置就绪即可安全展景（装饰透明层并发加载不阻塞进院）
+  Promise.all(layerPromises).catch(() => {});
+  return Promise.all([bgPromise, cfgPromise]).then(([img, config]) => ({
+    bgOk: Boolean(img),
+    img,
+    config,
+  }));
 }
 
 export function getPondBackdropEntry() {
@@ -231,7 +428,7 @@ export function getPondBackdropEntry() {
 
 export function getPondBackdropAsset() {
   const entry = getPondBackdropEntry();
-  return entry.ready && entry.img ? entry.img : null;
+  return entry.ready && entry.img && !entry.failed ? entry.img : null;
 }
 
 export function getPondLayerAsset(layerId, srcOverride = null) {
@@ -239,7 +436,7 @@ export function getPondLayerAsset(layerId, srcOverride = null) {
   const src = srcOverride || pond.layers?.[layerId];
   if (!src) return null;
   const entry = loadOne(`scene:pond:layer:${layerId}`, src);
-  return entry.ready && entry.img ? entry.img : null;
+  return entry.ready && entry.img && !entry.failed ? entry.img : null;
 }
 
 function normalizePondSrc(rawSrc, fallbackSrc) {
@@ -254,7 +451,7 @@ export function loadPondConfig() {
   const pond = ART_ASSETS.scenes.pond.qingxi;
   pondConfigPromise = (async () => {
     try {
-      const resp = await fetch(pond.configUrl, { cache: 'default' });
+      const resp = await fetch(withAssetVersion(pond.configUrl), { cache: 'default' });
       if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
       const data = await resp.json();
       if (data && Array.isArray(data.fishCenter) && data.fishCenter.length === 4) {
@@ -291,30 +488,11 @@ export function loadPondConfig() {
 
 // ==================== 包 C2 异变专属素材 + 离屏程序化重映射缓存 ====================
 
-/** 水平翻转朝左原图至项目统一的朝右标准（+X 头部，-X 尾部） */
-function flipImageToFacingRight(img) {
-  if (typeof document === 'undefined') return null;
-  const w = Math.max(1, img.naturalWidth || img.width);
-  const h = Math.max(1, img.naturalHeight || img.height);
-  const off = document.createElement('canvas');
-  off.width = w;
-  off.height = h;
-  const octx = off.getContext('2d');
-  if (!octx) return null;
-  octx.translate(w, 0);
-  octx.scale(-1, 1);
-  octx.drawImage(img, 0, 0, w, h);
-  return off;
-}
-
 function lerpChannel(a, b, t) {
   return Math.round(a + (b - a) * t);
 }
 
-/**
- * 一次性离屏像素级色彩重映射 + 纹理叠绘（每个 speciesId + variant 仅计算一次并常驻缓存，绝不每帧运行！）
- * 保留原鱼完整透明轮廓与明暗层次。
- */
+/** 一次性离屏色彩重映射与纹理叠绘缓存（输入为已标准化的朝右鱼精灵，绝不每帧像素计算） */
 function buildProceduralVariantCanvas(img, variant) {
   if (typeof document === 'undefined') return null;
   const w = Math.max(1, img.naturalWidth || img.width);
@@ -327,7 +505,6 @@ function buildProceduralVariantCanvas(img, variant) {
 
   octx.drawImage(img, 0, 0, w, h);
 
-  // 梯度三色表：暗部 -> 中调 -> 高光
   const gradients = {
     ink: [
       [14, 22, 26],
@@ -362,9 +539,7 @@ function buildProceduralVariantCanvas(img, variant) {
     for (let i = 0; i < data.length; i += 4) {
       const a = data[i + 3];
       if (a < 8) continue;
-      // 感知亮度
       let lum = (0.299 * data[i] + 0.587 * data[i + 1] + 0.114 * data[i + 2]) / 255;
-      // 墨染增强宣纸飞白对比度
       if (variant === 'ink') {
         lum = Math.max(0, Math.min(1, (lum - 0.5) * 1.48 + 0.46));
       } else if (variant === 'dragon') {
@@ -392,7 +567,6 @@ function buildProceduralVariantCanvas(img, variant) {
     }
     octx.putImageData(imgData, 0, 0);
 
-    // 龙纹叠加精致描金云龙波纹（裁剪在鱼体 Alpha 内，零外溢）
     if (variant === 'dragon') {
       octx.save();
       octx.globalCompositeOperation = 'source-atop';
@@ -408,7 +582,6 @@ function buildProceduralVariantCanvas(img, variant) {
       }
       octx.restore();
     } else if (variant === 'gold') {
-      // 金鳞叠加柔和高光带
       octx.save();
       octx.globalCompositeOperation = 'source-atop';
       const gloss = octx.createLinearGradient(0, h * 0.18, 0, h * 0.65);
@@ -418,7 +591,6 @@ function buildProceduralVariantCanvas(img, variant) {
       octx.fillRect(0, 0, w, h);
       octx.restore();
     } else if (variant === 'moon') {
-      // 月华背部淡月白柔辉
       octx.save();
       octx.globalCompositeOperation = 'source-atop';
       const sheen = octx.createLinearGradient(0, h * 0.1, 0, h * 0.75);
@@ -429,17 +601,17 @@ function buildProceduralVariantCanvas(img, variant) {
       octx.restore();
     }
   } catch {
-    // 跨域或极少数受限 Canvas 环境下优雅回退为原图，避免抛出异常
+    // 跨域等异常场景回退原图
   }
 
   return off;
 }
 
 /**
- * 解析并获取鱼类的最终渲染精灵（已统一为头朝右）：
- * 1. normal -> 原鱼精灵；
- * 2. 适用鲤鱼且专属 V3 WebP 就绪 -> 翻转后离屏缓存的专属图；
- * 3. 其他 47 种鱼，或专属 WebP 尚未加载/加载失败 -> 一次性离屏程序化异变缓存！
+ * 统一外观解析（水下、博物志、背箱、鱼谱、鱼池共用）：
+ * 1. normal -> 标准化后的 V4.1 / 原鱼精灵；
+ * 2. 仅 qingxi_carp / crimson_koi 命中 V3 四色专属 WebP -> 离屏翻转缓存返回；
+ * 3. 其他 47 种鱼（含独立物种 golden_dragon_carp、glass_koi）或专属图失败 -> 基于本鱼种的一次性离屏程序化异变缓存。
  */
 export function getVariantFishAsset(fishId, variant = 'normal') {
   const baseMeta = fishManifest[fishId];
@@ -450,7 +622,7 @@ export function getVariantFishAsset(fishId, variant = 'normal') {
     return base ? { img: base.img, meta: base.meta, isExclusive: false } : null;
   }
 
-  // 1. 优先尝试专属鲤鱼 WebP
+  // 1. 优先尝试 V3 专属四色鲤 WebP（严格只认 KOI_EXCLUSIVE_SPECIES）
   const exSkin = resolveExclusiveSkin(fishId, variant);
   if (exSkin) {
     const key = `variant:koi:${variant}`;
@@ -463,17 +635,19 @@ export function getVariantFishAsset(fishId, variant = 'normal') {
         if (canvas) variantCanvasCache.set(cacheKey, canvas);
       }
       if (canvas) {
+        const tailAnchor = exSkin.facingLeft
+          ? Math.max(0.12, Math.min(0.45, 1 - (exSkin.tailX ?? 0.78)))
+          : exSkin.tailX ?? 0.24;
         return {
           img: canvas,
-          meta: { scaleMul, tailX: exSkin.facingLeft ? 1 - exSkin.tailX : exSkin.tailX },
+          meta: { scaleMul, tailAnchor },
           isExclusive: true,
         };
       }
     }
-    // 若专属图仍在加载或加载失败，自动继续往下回退至离屏程序化异变！
   }
 
-  // 2. 程序化离屏异变缓存
+  // 2. 基于本鱼种的程序化离屏异变缓存
   const base = getFishAsset(fishId);
   if (!base) return null;
   const procKey = `proc:${fishId}:${variant}`;
@@ -489,9 +663,6 @@ export function getVariantFishAsset(fishId, variant = 'normal') {
   };
 }
 
-/**
- * 为 DOM 列表（背箱、鱼池详情、山海异珍录）返回异变缩略图 URL（优先专属 WebP，次选缓存的离屏 DataURL）
- */
 export function getVariantFishThumbUrl(fishId, variant = 'normal') {
   if (!isSpecialVariant(variant)) {
     return getFishSpriteUrl(fishId);
@@ -500,7 +671,7 @@ export function getVariantFishThumbUrl(fishId, variant = 'normal') {
   if (exSkin) {
     const entry = loadOne(`variant:koi:${variant}`, exSkin.src);
     if (!entry.failed) {
-      return exSkin.src;
+      return withAssetVersion(exSkin.src);
     }
   }
   const thumbKey = `${fishId}:${variant}`;
@@ -519,18 +690,29 @@ export function getVariantFishThumbUrl(fishId, variant = 'normal') {
   return getFishSpriteUrl(fishId);
 }
 
-/** 预热四色鲤专属素材（按需空闲加载） */
 export function preloadVariantSkins() {
   for (const [v, meta] of Object.entries(ART_ASSETS.variants?.koiSkins || {})) {
     if (meta?.src) loadOne(`variant:koi:${v}`, meta.src, { priority: 'low' });
   }
 }
 
-/** 仅供自动化自测模拟专属资源加载失败回退 */
+/** 仅供自动化自测模拟单图或专属资源加载失败回退 */
 export function _setVariantAssetFailedForTest(variant, failed) {
   const meta = ART_ASSETS.variants?.koiSkins?.[variant];
   if (!meta) return;
   const entry = loadOne(`variant:koi:${variant}`, meta.src);
   entry.failed = Boolean(failed);
   if (failed) variantCanvasCache.delete(`ex:${variant}`);
+}
+
+export function _setSceneAssetFailedForTest(sceneKey, failed) {
+  if (sceneKey === 'town') {
+    const entry = getTownBackdropEntry();
+    entry.failed = Boolean(failed);
+    if (failed) entry.ready = false;
+  } else if (sceneKey === 'pond') {
+    const entry = getPondBackdropEntry();
+    entry.failed = Boolean(failed);
+    if (failed) entry.ready = false;
+  }
 }

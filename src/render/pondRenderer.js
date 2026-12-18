@@ -1,6 +1,6 @@
-// 包 C1「青溪别院」Canvas 渲染器
-// 严格遵循 art_v2/pond/README.md 推荐层级顺序：
-// 底图 -> 水草 -> 鱼影 -> 真实鱼精灵 -> 水面涟漪 -> 荷花(解锁后) -> 石灯(解锁后) -> 天气与昼夜光效
+// 包 C1 + V2.5「青溪别院」Canvas 渲染器
+// 严格遵循：底图未 decode 就绪时不提前裸露水草和灯光；
+// 层级：底图 -> 水草 -> 鱼影 -> 真实鱼精灵(短弧换向+无缝尾摆) -> 鱼食浮粒与涟漪 -> 荷花 -> 石灯 -> 天气光效。
 
 import { ART_PALETTE } from '../config/artAssets.js';
 import { isSpecialVariant } from '../config/variants.js';
@@ -21,7 +21,6 @@ export class PondRenderer {
     this.width = 941;
     this.height = 1672;
 
-    // 星夜/暮霞庭院微萤
     this.fireflies = Array.from({ length: 14 }, (_, i) => ({
       u: 0.08 + ((i * 0.071) % 0.84),
       v: 0.14 + ((i * 0.067) % 0.72),
@@ -43,7 +42,7 @@ export class PondRenderer {
     this.dpr = dpr;
   }
 
-  render({ pondState, weather, selectedId }) {
+  render({ pondState, weather, selectedId, bgReady = true, bgFailed = false }) {
     const ctx = this.ctx;
     if (!ctx || !this.width || !this.height) return;
 
@@ -59,10 +58,22 @@ export class PondRenderer {
     ctx.setTransform(this.dpr || 1, 0, 0, this.dpr || 1, 0, 0);
     ctx.clearRect(0, 0, w, h);
 
-    // 1. 底图 qingxi-pond.webp（完整等比铺满定位框，外溢自动裁切）
     const bg = getPondBackdropAsset();
+    // 底图正在加载时仅绘素雅青墨池色，绝不提前裸露悬空的灯笼和水草
+    if (!bgReady && !bgFailed && !bg) {
+      const loadGrad = ctx.createLinearGradient(0, 0, 0, h);
+      loadGrad.addColorStop(0, '#174046');
+      loadGrad.addColorStop(1, ART_PALETTE.inkCyan);
+      ctx.fillStyle = loadGrad;
+      ctx.fillRect(0, 0, w, h);
+      ctx.restore();
+      return;
+    }
+
+    // 1. 底图 qingxi-pond.webp（或加载失败时的青绿水底回退）
     if (bg) {
       ctx.drawImage(bg, 0, 0, w, h);
+      this.drawPavilionLanternGlow(ctx, w, h, t, wthId);
     } else {
       const fb = ctx.createLinearGradient(0, 0, 0, h);
       fb.addColorStop(0, '#2a6c68');
@@ -71,10 +82,7 @@ export class PondRenderer {
       ctx.fillRect(0, 0, w, h);
     }
 
-    // 亭檐红灯笼柔和呼吸暖光（与原图左上水榭灯笼位置贴合）
-    this.drawPavilionLanternGlow(ctx, w, h, t, wthId);
-
-    // 2. 池底水草层（低透明度随活水轻摆）
+    // 2. 池底水草层
     const grassLayer = cfg.layers?.find((l) => l.id === 'river_grass');
     if (grassLayer && active.river_grass !== false) {
       this.drawDecorLayer(ctx, grassLayer, w, h, {
@@ -83,16 +91,16 @@ export class PondRenderer {
       });
     }
 
-    // 3 & 4. 鱼影与真实鱼精灵（按深度 y 由远及近排序）
+    // 3 & 4. 鱼影与真实鱼精灵
     const actors = this.sim.getActorsSortedByDepth();
     for (const actor of actors) {
       this.drawPondFish(ctx, actor, w, h, t, actor.instanceId === selectedId, wthId);
     }
 
-    // 5. 水面涟漪与柔和微光波纹
-    this.drawWaterRipples(ctx, w, h, t, wthId);
+    // 5. 水面涟漪与轻撒鱼食浮粒
+    this.drawWaterRipplesAndPellets(ctx, w, h, t, wthId);
 
-    // 6. 荷花层（首次入池解锁后绽放，随水轻微漂浮）
+    // 6. 荷花层
     const lotusLayer = cfg.layers?.find((l) => l.id === 'pond_lotus');
     if (lotusLayer && unlocked.pond_lotus && active.pond_lotus !== false) {
       const floatY = perfProfile.reducedMotion ? 0 : Math.sin(t * 1.45) * 3.2;
@@ -100,14 +108,14 @@ export class PondRenderer {
       this.drawDecorLayer(ctx, lotusLayer, w, h, { swayAngle: sway, floatY });
     }
 
-    // 7. 苔石古灯层（三种不同鱼类同池解锁后点亮，带暖金呼吸光）
+    // 7. 苔石古灯层
     const lampLayer = cfg.layers?.find((l) => l.id === 'pond_lamp');
     if (lampLayer && unlocked.pond_lamp && active.pond_lamp !== false) {
       this.drawDecorLayer(ctx, lampLayer, w, h, { swayAngle: 0, floatY: 0 });
       this.drawStoneLampGlow(ctx, lampLayer, w, h, t, wthId);
     }
 
-    // 8. 天气与昼夜氛围层（沿用游戏现有天气系统）
+    // 8. 天气与昼夜氛围层
     this.drawWeatherAtmosphere(ctx, w, h, t, weather);
 
     ctx.restore();
@@ -155,7 +163,6 @@ export class PondRenderer {
     const img = getPondLayerAsset(lampLayer.id, lampLayer.src);
     const drawW = w * widthRatio;
     const drawH = img ? drawW * (img.naturalHeight / Math.max(1, img.naturalWidth)) : drawW * 0.91;
-    // 石灯灯窗大致在底边中心偏上 62% 处
     const gx = u * w - drawW * 0.02;
     const gy = v * h - drawH * 0.62;
     const boost = wthId === 'night' ? 1.45 : wthId === 'dusk' ? 1.2 : 0.85;
@@ -173,7 +180,6 @@ export class PondRenderer {
     ctx.arc(gx, gy, r, 0, Math.PI * 2);
     ctx.fill();
 
-    // 映在池角水面的暖色微光
     if (!perfProfile.lowPower) {
       const refX = gx - drawW * 0.36;
       const refY = gy + drawH * 0.2;
@@ -192,16 +198,17 @@ export class PondRenderer {
     const px = actor.x * w;
     const py = actor.y * h;
     const drawW = actor.traits.widthNorm * w;
-    const faceScale = Math.abs(actor.facing) < 0.08 ? (actor.facing >= 0 ? 0.08 : -0.08) : actor.facing;
+    // 短弧换向：横向缩放始终保持在 [0.62, 1.0]，绝不被压成一条细线！
+    const turnEase = 0.62 + 0.38 * (1 - Math.pow(1 - (actor.turnAnim ?? 1), 2));
+    const faceScale = (actor.facingDir || 1) * turnEase;
     const sp = actor.species;
     const variant = actor.item.variant || 'normal';
     const isVar = isSpecialVariant(variant);
 
-    // 选中鱼的古铜金柔和涟漪圈
     if (isSelected) {
       const pulse = 0.72 + 0.28 * Math.sin(t * 4.2);
       ctx.save();
-      ctx.strokeStyle = `rgba(201, 164, 92, ${0.82 * pulse})`;
+      ctx.strokeStyle = `rgba(201, 164, 92, ${0.84 * pulse})`;
       ctx.lineWidth = 1.8;
       ctx.beginPath();
       ctx.ellipse(px, py, drawW * 0.62, drawW * 0.32, 0, 0, Math.PI * 2);
@@ -211,14 +218,15 @@ export class PondRenderer {
 
     const fishAsset = sp ? getVariantFishAsset(sp.id, variant) : null;
     if (fishAsset) {
-      const { img } = fishAsset;
+      const { img, meta } = fishAsset;
       const natW = img.naturalWidth || img.width || 1;
       const natH = img.naturalHeight || img.height || 1;
       const drawH = drawW * (natH / natW);
 
-      // 3. 水下柔和鱼影（营造清池通透水深感）
+      // 3. 水下柔和鱼影
       ctx.save();
       ctx.translate(px + 2, py + Math.max(9, drawH * 0.32));
+      ctx.rotate((actor.pitch || 0) * (actor.facingDir || 1));
       ctx.scale(faceScale, 0.72);
       ctx.fillStyle = 'rgba(7, 34, 42, 0.28)';
       ctx.beginPath();
@@ -226,10 +234,11 @@ export class PondRenderer {
       ctx.fill();
       ctx.restore();
 
-      // 4. 真实鱼精灵（零每帧像素处理：直接画离屏缓存的专属/程序化异变图 + 适量柔和环境特效）
+      // 4. 真实鱼精灵（零每帧像素处理 + 无缝切片摆尾）
       ctx.save();
       ctx.translate(px, py);
       ctx.scale(faceScale, 1);
+      if (actor.pitch) ctx.rotate(actor.pitch);
       if (isVar) {
         drawVariantSwimEffects(ctx, variant, drawW, drawH, t, {
           seed: actor.tailPhase * 0.2,
@@ -238,12 +247,13 @@ export class PondRenderer {
         });
       }
       ctx.globalAlpha = 0.94;
-      this.drawAnimatedSprite(ctx, img, drawW, drawH, actor.tailPhase);
+      this.drawAnimatedSprite(ctx, img, drawW, drawH, actor.tailPhase, meta?.tailAnchor ?? 0.24, meta?.swimStyle || 'normal');
       ctx.restore();
     } else if (sp) {
       ctx.save();
       ctx.translate(px, py);
       ctx.scale(faceScale, 1);
+      if (actor.pitch) ctx.rotate(actor.pitch);
       const fitScale = Math.min(1.5, drawW / Math.max(40, sp.sizePx * 2.2));
       drawRealisticFish(ctx, sp, {
         scale: fitScale,
@@ -256,37 +266,66 @@ export class PondRenderer {
     }
   }
 
-  drawAnimatedSprite(ctx, img, drawW, drawH, tailPhase) {
+  drawAnimatedSprite(ctx, img, drawW, drawH, tailPhase, tailAnchor = 0.24, swimStyle = 'normal') {
     const srcW = img.naturalWidth || img.width;
     const srcH = img.naturalHeight || img.height;
-    const slices = perfProfile.lowPower ? 5 : 9;
+    if (perfProfile.reducedMotion) {
+      ctx.drawImage(img, -drawW * 0.5, -drawH * 0.5, drawW, drawH);
+      return;
+    }
+
+    const slices = perfProfile.lowPower ? 6 : 10;
     const sw = srcW / slices;
     const sh = srcH;
-    const dw = drawW / slices;
     const xStart = -drawW * 0.5;
     const yStart = -drawH * 0.5;
+    const flexSpan =
+      swimStyle === 'eel'
+        ? 0.86
+        : swimStyle === 'heavy'
+          ? 0.54
+          : Math.max(0.55, Math.min(0.88, 0.48 + tailAnchor * 1.15));
+    const waveFreq = swimStyle === 'eel' ? 5.2 : swimStyle === 'heavy' ? 2.4 : 3.1;
+    const waveAmp = swimStyle === 'eel' ? 0.085 : swimStyle === 'heavy' ? 0.092 : 0.13;
+    const phaseVal = swimStyle === 'heavy' ? tailPhase * 0.72 : tailPhase;
 
     for (let i = 0; i < slices; i++) {
-      const tailFactor = 1 - i / (slices - 1);
-      const waveY = Math.sin(tailPhase - tailFactor * 3.1) * (tailFactor * tailFactor) * drawH * 0.13;
-      ctx.drawImage(
-        img,
-        i * sw,
-        0,
-        sw + 0.8,
-        sh,
-        xStart + i * dw,
-        yStart + waveY,
-        dw + 0.6,
-        drawH
-      );
+      const u = (i + 0.5) / slices;
+      const rawFlex = Math.max(0, 1 - u / flexSpan);
+      const tailFactor = swimStyle === 'eel' ? Math.pow(rawFlex, 1.35) : rawFlex * rawFlex;
+      const waveY = Math.sin(phaseVal - rawFlex * waveFreq) * tailFactor * drawH * waveAmp;
+      const sx = Math.max(0, i * sw - (i > 0 ? 0.9 : 0));
+      const sWidth = Math.min(srcW - sx, sw + (i > 0 ? 1.8 : 0.9));
+      const dx = xStart + (sx / srcW) * drawW;
+      const dWidth = (sWidth / srcW) * drawW;
+      ctx.drawImage(img, sx, 0, sWidth, sh, dx, yStart + waveY, dWidth, drawH);
     }
   }
 
-  drawWaterRipples(ctx, w, h, t, wthId) {
-    if (!perfProfile.enableWaterRipples) return;
+  drawWaterRipplesAndPellets(ctx, w, h, t, wthId) {
     ctx.save();
-    // 池中动态扩散涟漪
+    // 1. 池中鱼食浮粒（淡金细粒 + 极轻浮波环）
+    for (const p of this.sim.pellets) {
+      const px = p.x * w;
+      const py = p.y * h + Math.sin(t * 2.6 + p.wobble) * 1.2;
+      const fade = Math.min(1, p.life / 1.5);
+      ctx.strokeStyle = `rgba(243, 233, 210, ${0.32 * fade})`;
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.ellipse(px, py + 1, p.r * 2.4, p.r * 1.0, 0, 0, Math.PI * 2);
+      ctx.stroke();
+
+      ctx.fillStyle = `rgba(232, 198, 122, ${0.92 * fade})`;
+      ctx.beginPath();
+      ctx.arc(px, py, p.r, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    if (!perfProfile.enableWaterRipples) {
+      ctx.restore();
+      return;
+    }
+
     for (const rp of this.sim.ripples) {
       ctx.strokeStyle =
         wthId === 'night'
@@ -298,7 +337,6 @@ export class PondRenderer {
       ctx.stroke();
     }
 
-    // 池面柔和水平微光丝
     const lineCount = perfProfile.lowPower ? 3 : 6;
     for (let i = 0; i < lineCount; i++) {
       const v = 0.27 + i * 0.095;

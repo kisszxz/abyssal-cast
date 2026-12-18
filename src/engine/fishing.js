@@ -1,8 +1,9 @@
 import { tuning } from '../config/tuning.js';
-import { getFishByWater } from '../config/fish.js';
+import { getFishById, getFishByWater } from '../config/fish.js';
 import { getBaitById } from '../config/items.js';
 import { pickRandomWeather, WEATHERS } from '../config/weather.js';
 import { pickVariant, isSpecialVariant, getVariantMeta, normalizeVariant } from '../config/variants.js';
+import { LUHUA_FIREFLY_CONFIG, LUHUA_LEGEND_CONFIG } from '../config/luhua.js';
 
 export const STAGE_W = 720;
 export const STAGE_H = 1280;
@@ -61,11 +62,17 @@ export class FishingSimulation {
     this.hookSway = 0;
     this.weedTangled = false;
     this.inHotspotCast = false;
+    this.inFireflyCast = false;
 
     this.holdingInput = false;
     this.time = 0;
     this.castsThisSession = 0;
     this.weather = WEATHERS[0];
+
+    // V5 芦花幽泽专属事件状态
+    this.fireflyEvent = null; // { state: 'CANDIDATE'|'ACTIVE', x, ttl, charge, cycleKey, hitRadius, boostedSpawnsLeft }
+    this.luhuaLegendTriggeredThisTrip = false;
+    this.siltPlumeTimer = 0; // 左下暗洞口泥沙扬起持续时长
 
     // Fish silhouettes, glowing Hotspot (灵泉鱼窝), & Underwater Treasures (沉水奇遇)
     this.swimmers = [];
@@ -99,6 +106,7 @@ export class FishingSimulation {
     this.lastResult = null;
     this.resultTimer = 0;
     this.resultElapsed = 0;
+    this.resultAutoDismiss = false; // 鱼获默认等待玩家主动操作（仅断线/脱钩或快速模式下的普通重复鱼自动收起）
 
     // 巨物掠过与鱼群驱散演出（渊底巨影）
     this.leviathanPass = null; // { x, dir, depthRatio, speed, elapsed, duration, scale, speciesId }
@@ -164,11 +172,16 @@ export class FishingSimulation {
     this.ensureBossChance(speciesList);
     this.populateTreasures();
     this.leviathanPass = null;
+    this.fireflyEvent = null;
+    this.inFireflyCast = false;
+    this.luhuaLegendTriggeredThisTrip = false;
+    this.siltPlumeTimer = 0;
     this.leviathanCooldown =
       this.weather?.id === 'dusk' || this.weather?.id === 'night'
         ? 14 + Math.random() * 12
         : 22 + Math.random() * 16;
     this.audio.setWeatherAmbience?.(this.weather?.id || 'sunny');
+    this.maybeSpawnFireflyCandidate();
   }
 
   populateTreasures() {
@@ -231,33 +244,62 @@ export class FishingSimulation {
     }
   }
 
-  spawnSwimmer(speciesList, randomX = false) {
+  spawnSwimmer(speciesList, randomX = false, { useFireflyBoost = false } = {}) {
+    const water = this.sm.getCurrentWater();
     const bait = this.sm.getCurrentBait();
     const rank = this.sm.getAnglerRank().current;
     const wth = this.weather || WEATHERS[0];
     const rareMul = (1 + (rank.rareBonus || 0)) * wth.rareMul;
     const bossMul = (1 + (rank.rareBonus || 0)) * wth.bossMul;
     const secretMul = (1 + (rank.secretBonus || 0)) * wth.secretMul;
-    const commonKeep = Math.max(0.45, 1 - (rank.commonTrim || 0)); // High angler rank trims small common fish!
-    const hotspotMul = this.inHotspotCast ? 1.38 : 1.0;
+    const commonKeep = Math.max(0.45, 1 - (rank.commonTrim || 0));
+
+    // 萤火聚灵加成：仅对 luhua 生效，绝不与原鱼窝叠乘，且仅作用于激活后新生成的合法候选鱼！
+    const ffCfg = LUHUA_FIREFLY_CONFIG;
+    const applyFirefly =
+      Boolean(useFireflyBoost) &&
+      Boolean(ffCfg.enabled) &&
+      water.id === 'luhua' &&
+      !this.inHotspotCast;
+
+    const hotspotMul = !applyFirefly && this.inHotspotCast ? 1.38 : 1.0;
+
+    // 复用当前合法候选池（不越过水深、饵料、装备和地图条件）；无合格目标时回退正常池
+    let pool = speciesList;
+    if (applyFirefly) {
+      const maxReachable = this.sm.getMaxReachableDepth();
+      const legal = speciesList.filter(
+        (sp) => sp.minDepth <= maxReachable && this.getBaitAttraction(bait, sp) > 0
+      );
+      if (legal.length > 0) {
+        pool = legal;
+      } else {
+        // 空候选池回退正常规则，绝不强行越权生成
+        return this.spawnSwimmer(speciesList, randomX, { useFireflyBoost: false });
+      }
+    }
 
     const weighted = [];
-    for (const sp of speciesList) {
+    for (const sp of pool) {
       let w = 10;
       if (sp.rarity === 'common') {
         w = 40 * commonKeep;
       } else if (sp.rarity === 'uncommon') {
-        w = 24 * wth.rareMul;
+        w = 24 * wth.rareMul * (applyFirefly ? ffCfg.uncommonWeightMul : 1.0);
       } else if (sp.rarity === 'rare') {
         w = 11 * bait.rarityBonus * rareMul * hotspotMul;
       } else if (sp.rarity === 'boss' || sp.rarity === 'mythic') {
         w = 3.8 * bait.bossBonus * bossMul * hotspotMul;
       } else if (sp.rarity === 'secret') {
-        // Strictly lower base spawn weight than Boss!
         w = 1.05 * (bait.secretBonus || 0.5) * secretMul * hotspotMul;
+      }
+      if (applyFirefly && sp.id === ffCfg.secretSpeciesId) {
+        w *= ffCfg.secretSpeciesMul;
       }
       weighted.push({ sp, w: Math.max(0.1, w) });
     }
+
+    // 物种抽取前严格归一化
     const total = weighted.reduce((acc, item) => acc + item.w, 0);
     let r = Math.random() * total;
     let picked = weighted[0].sp;
@@ -268,7 +310,10 @@ export class FishingSimulation {
         break;
       }
     }
-    return this.makeSwimmer(picked, randomX);
+    const extraVariantModifiers = applyFirefly
+      ? { customMultipliers: { moon: ffCfg.moonVariantMul } }
+      : null;
+    return this.makeSwimmer(picked, randomX, null, extraVariantModifiers);
   }
 
   spawnApexShowcase() {
@@ -294,7 +339,208 @@ export class FishingSimulation {
     const idx = WEATHERS.findIndex((w) => w.id === this.weather?.id);
     this.weather = WEATHERS[(idx + 1) % WEATHERS.length];
     this.audio.setWeatherAmbience?.(this.weather.id);
+    if (this.weather.id !== 'night') {
+      // 天亮或切离星夜：立即清理萤火临时状态（已上钩的鱼继续原搏斗）
+      this.fireflyEvent = null;
+      this.inFireflyCast = false;
+    } else {
+      this.maybeSpawnFireflyCandidate();
+    }
     return this.weather;
+  }
+
+  // ==================== V5 专属玩法「萤火聚灵」 ====================
+  getFireflyNightCycleKey() {
+    return `trip_${this.sm.state.tripCount || 1}_luhua_night`;
+  }
+
+  isDropInFirefly(x = this.getCastDropX()) {
+    const ff = this.fireflyEvent;
+    if (!ff || ff.state !== 'ACTIVE') return false;
+    return Math.abs(x - ff.x) <= ff.hitRadius;
+  }
+
+  maybeSpawnFireflyCandidate({ force = false } = {}) {
+    const cfg = LUHUA_FIREFLY_CONFIG;
+    const water = this.sm.getCurrentWater();
+    if (!cfg.enabled || water.id !== 'luhua' || this.weather?.id !== 'night') return false;
+    if (!force && this.phase !== 'IDLE') return false;
+    if (!force && this.fireflyEvent) return false;
+
+    const cycleKey = this.getFireflyNightCycleKey();
+    if (!this.sm.state.uiFlags) this.sm.state.uiFlags = {};
+    if (!force && this.sm.state.uiFlags.lastFireflyNightCycleKey === cycleKey) {
+      return false; // 同一昼夜周期仅试行一次，避免退出重进刷取
+    }
+
+    // 选位：船可达区间内，且与普通鱼窝严格保持 >= 260px 间距（绝不重叠叠乘）
+    let x = Math.max(250, Math.min(WORLD_W - 250, this.boatX + (this.boatX < WORLD_W * 0.5 ? 240 : -240)));
+    for (let tries = 0; tries < 10; tries++) {
+      const cand = 250 + Math.random() * (WORLD_W - 500);
+      if (Math.abs(cand - this.hotspot.x) >= cfg.minDistFromHotspotPx) {
+        x = cand;
+        break;
+      }
+    }
+    if (Math.abs(x - this.hotspot.x) < cfg.minDistFromHotspotPx) {
+      x = this.hotspot.x < WORLD_W * 0.5 ? WORLD_W - 280 : 280;
+    }
+
+    this.sm.state.uiFlags.lastFireflyNightCycleKey = cycleKey;
+    if (this.sm.persist) this.sm.saveToSlot(this.sm.activeSlot);
+
+    this.fireflyEvent = {
+      state: 'CANDIDATE',
+      x,
+      ttl: cfg.candidateTtlSec,
+      charge: 0,
+      chargeTarget: cfg.chargeSec,
+      cycleKey,
+      hitRadius: cfg.activeHitRadiusPx,
+      boostedSpawnsLeft: 0,
+    };
+
+    if (!this.sm.state.uiFlags.fireflyFirstHintShown) {
+      this.sm.state.uiFlags.fireflyFirstHintShown = true;
+      if (this.sm.persist) this.sm.saveToSlot(this.sm.activeSlot);
+      this.onToast?.(cfg.prompts.firstHint);
+    }
+    return true;
+  }
+
+  updateFireflyEvent(dt) {
+    const ff = this.fireflyEvent;
+    if (!ff) return;
+
+    const water = this.sm.getCurrentWater();
+    // 离开芦花或天亮：立即清理萤火特效与临时状态（若在搏鱼中，已上钩鱼继续原搏斗！）
+    if (water.id !== 'luhua' || this.weather?.id !== 'night') {
+      this.fireflyEvent = null;
+      this.inFireflyCast = false;
+      return;
+    }
+
+    const cfg = LUHUA_FIREFLY_CONFIG;
+    if (ff.state === 'CANDIDATE') {
+      ff.ttl -= dt;
+      if (ff.ttl <= 0) {
+        this.fireflyEvent = null;
+        return;
+      }
+      // 仅空闲未抛竿时允许停舟蓄力；提前抛竿或移开仅重置蓄力，保留候选点
+      const halfZonePx = STAGE_W * cfg.zoneHalfWidthRatio;
+      const inRange = Math.abs(this.boatX - ff.x) <= halfZonePx;
+      const isStill =
+        Math.abs(this.boatVx) <= cfg.stillSpeedThresholdPx &&
+        this.steerKeyDir === 0 &&
+        Math.abs(this.boatThrottle) < 0.08;
+
+      if (this.phase === 'IDLE' && inRange && isStill) {
+        ff.charge = Math.min(ff.chargeTarget, ff.charge + dt);
+        if (ff.charge >= ff.chargeTarget) {
+          this.activateFireflyGathering();
+        }
+      } else {
+        ff.charge = 0;
+      }
+    } else if (ff.state === 'ACTIVE') {
+      ff.ttl -= dt;
+      if (ff.ttl <= 0 && this.phase !== 'FIGHT') {
+        this.fireflyEvent = null;
+        this.inFireflyCast = false;
+      }
+    }
+  }
+
+  activateFireflyGathering() {
+    const ff = this.fireflyEvent;
+    if (!ff) return;
+    const cfg = LUHUA_FIREFLY_CONFIG;
+    ff.state = 'ACTIVE';
+    ff.ttl = cfg.activeDurationSec;
+    ff.charge = ff.chargeTarget;
+    ff.boostedSpawnsLeft = 3;
+
+    this.audio.playPerfectHook?.();
+    this.spawnRipple(ff.x, WATER_SURFACE_Y + 2, '#d8ff96', 84);
+    this.spawnPopup(ff.x, WATER_SURFACE_Y - 46, cfg.prompts.activeSpawnHint, '#e2ff9e');
+    this.onToast?.(`${cfg.prompts.activeSpot} · ${cfg.prompts.activeSpawnHint}`);
+
+    // 仅对激活后新生成的合法鱼应用加成，绝不改写已有鱼实例！
+    const speciesList = getFishByWater('luhua');
+    for (let k = 0; k < 2; k++) {
+      const fresh = this.spawnSwimmer(speciesList, false, { useFireflyBoost: true });
+      fresh.dir = k === 0 ? 1 : -1;
+      fresh.x = Math.max(90, Math.min(WORLD_W - 90, ff.x + (k === 0 ? -260 : 260)));
+      // 替换离当前视野最远且未参战的一尾游鱼，避免影响玩家眼前已有鱼群
+      let farIdx = -1;
+      let farDist = -1;
+      for (let i = 0; i < this.swimmers.length; i++) {
+        const sw = this.swimmers[i];
+        if (sw === this.activeSwimmer) continue;
+        const d = Math.abs(sw.x - ff.x);
+        if (d > farDist) {
+          farDist = d;
+          farIdx = i;
+        }
+      }
+      if (farIdx !== -1) this.swimmers[farIdx] = fresh;
+    }
+  }
+
+  // ==================== V5 隐藏奇遇「老树下的传说」 ====================
+  canTriggerLuhuaLegendOmen() {
+    const cfg = LUHUA_LEGEND_CONFIG;
+    if (!cfg.enabled || this.luhuaLegendTriggeredThisTrip) return false;
+    const water = this.sm.getCurrentWater();
+    if (water.id !== 'luhua') return false;
+    if (!cfg.triggerWeathers.includes(this.weather?.id)) return false;
+    if (this.phase !== 'SINKING' && this.phase !== 'HOVERING') return false;
+    if (this.hookDepth < cfg.minHookDepthM) return false;
+
+    // 必须满足百年玄鲶原有合法可达与鱼饵吸引条件
+    const bossSp = getFishById(cfg.bossSpeciesId);
+    if (!bossSp) return false;
+    const maxReachable = this.sm.getMaxReachableDepth();
+    if (maxReachable < bossSp.minDepth) return false;
+    const bait = this.sm.getCurrentBait();
+    if (this.getBaitAttraction(bait, bossSp) <= 0) return false;
+    return true;
+  }
+
+  triggerLuhuaLegendOmen({ force = false } = {}) {
+    const cfg = LUHUA_LEGEND_CONFIG;
+    if (!force && !this.canTriggerLuhuaLegendOmen()) return false;
+    if (this.phase === 'FIGHT') return false;
+
+    this.luhuaLegendTriggeredThisTrip = true;
+    this.siltPlumeTimer = cfg.durationSec;
+
+    // 驱散周围小鱼（不改动领主、不提前点亮图鉴、不保证捕获）
+    for (const sw of this.swimmers) {
+      if (sw === this.activeSwimmer) continue;
+      if (sw.species.rarity === 'boss' || sw.species.rarity === 'mythic' || sw.species.rarity === 'secret') continue;
+      sw.spooked = Math.max(sw.spooked, 3.6);
+      sw.interest = 0;
+      sw.fleeDir = 1; // 从左下洞口向右惊散
+      sw.dir = 1;
+    }
+
+    // 自左下洞口向右缓缓游出长须玄鲶巨影
+    this.leviathanPass = {
+      x: this.cameraX - 180,
+      dir: 1,
+      depthRatio: 0.82,
+      speed: (STAGE_W + 460) / cfg.durationSec,
+      elapsed: 0,
+      duration: cfg.durationSec,
+      scale: 1.08,
+      speciesId: cfg.bossSpeciesId,
+      isLuhuaLegend: true,
+      caption: cfg.caption,
+    };
+    this.audio.playLeviathanPass?.(cfg.durationSec);
+    return true;
   }
 
   triggerLeviathanPass(speciesId = null) {
@@ -387,14 +633,16 @@ export class FishingSimulation {
     return this.devForcedVariant;
   }
 
-  makeSwimmer(species, randomX = false, variantOverride = null) {
+  makeSwimmer(species, randomX = false, variantOverride = null, extraVariantModifiers = null) {
     const dir = Math.random() < 0.5 ? 1 : -1;
     const depth = species.minDepth + Math.random() * (species.maxDepth - species.minDepth);
     const x = randomX ? 90 + Math.random() * (WORLD_W - 180) : dir === 1 ? -90 : WORLD_W + 90;
     // 铁律：每条新鱼仅在首次创建时抽取一次 variant 并永久绑定
+    const baseMod = this.getVariantModifiers();
+    const mergedMod = baseMod || extraVariantModifiers;
     const variant = variantOverride
       ? normalizeVariant(variantOverride)
-      : pickVariant(Math.random(), this.getVariantModifiers());
+      : pickVariant(Math.random(), mergedMod);
     return {
       id: Math.random().toString(36).slice(2),
       species,
@@ -477,6 +725,15 @@ export class FishingSimulation {
     }
   }
 
+  dismissResult() {
+    if (this.phase === 'RESULT') {
+      this.phase = 'IDLE';
+      this.lastResult = null;
+      this.resultAutoDismiss = false;
+      this.resultTimer = 0;
+    }
+  }
+
   cancelCast() {
     if (this.phase === 'SINKING' || this.phase === 'HOVERING' || this.phase === 'BITE') {
       this.phase = 'IDLE';
@@ -506,17 +763,36 @@ export class FishingSimulation {
     this.weedTangled = false;
     this.activeSwimmer = null;
     this.lastResult = null;
-    this.inHotspotCast = this.isDropInHotspot(this.hookCastX);
+    // 提前抛竿打断候选萤火蓄力（仅重置蓄力，不移除候选点）
+    if (this.fireflyEvent?.state === 'CANDIDATE') {
+      this.fireflyEvent.charge = 0;
+    }
+
+    // 判断是否有效命中已激活的萤火聚灵区（非命中不消耗；且不与普通鱼窝叠乘）
+    this.inFireflyCast = this.isDropInFirefly(this.hookCastX);
+    if (this.inFireflyCast) {
+      this.inHotspotCast = false;
+      this.fireflyEvent = null; // 消耗本次有效聚灵抛竿
+    } else {
+      this.inHotspotCast = this.isDropInHotspot(this.hookCastX);
+    }
 
     const water = this.sm.getCurrentWater();
     this.ensureBossChance(getFishByWater(water.id));
 
-    if (this.inHotspotCast) {
+    if (this.inFireflyCast) {
+      this.spawnPopup(this.hookX, WATER_SURFACE_Y - 34, '落入萤火聚灵 · 静候灵鱼', '#e2ff9e');
+    } else if (this.inHotspotCast) {
       this.spawnPopup(this.hookX, WATER_SURFACE_Y - 34, '落入灵泉鱼窝 · 稀有率+45%', '#ffe294');
     }
 
     this.spawnSplash(this.hookX, WATER_SURFACE_Y, 12);
-    this.spawnRipple(this.hookX, WATER_SURFACE_Y, this.inHotspotCast ? '#f5d276' : '#eef5ee', 66);
+    this.spawnRipple(
+      this.hookX,
+      WATER_SURFACE_Y,
+      this.inFireflyCast ? '#d8ff96' : this.inHotspotCast ? '#f5d276' : '#eef5ee',
+      66
+    );
     this.audio.playCast();
   }
 
@@ -596,8 +872,29 @@ export class FishingSimulation {
     this.updateBoat(dt);
     this.updateParticles(dt);
     this.updateTreasures(dt);
+    this.updateFireflyEvent(dt);
     this.updateLeviathan(dt);
     this.updateSwimmers(dt);
+
+    if (this.siltPlumeTimer > 0) {
+      this.siltPlumeTimer = Math.max(0, this.siltPlumeTimer - dt);
+      if (Math.random() < dt * 26) {
+        // 左下暗洞口持续扬起水底泥沙粒子
+        const caveX = this.cameraX + STAGE_W * LUHUA_LEGEND_CONFIG.caveAnchorNorm.u;
+        const caveY = WATER_SURFACE_Y + (WATER_BOTTOM_Y - WATER_SURFACE_Y) * 0.94;
+        this.particles.push({
+          x: caveX + (Math.random() - 0.3) * 44,
+          y: caveY + (Math.random() - 0.5) * 18,
+          vx: 26 + Math.random() * 58,
+          vy: -(18 + Math.random() * 44),
+          life: 1.1 + Math.random() * 0.8,
+          maxLife: 1.9,
+          r: 2.4 + Math.random() * 4.2,
+          color: Math.random() < 0.5 ? 'rgba(136, 114, 78, 0.58)' : 'rgba(72, 68, 54, 0.55)',
+          gravity: -6,
+        });
+      }
+    }
 
     const water = this.sm.getCurrentWater();
     const mech = water.mechanics || {};
@@ -649,6 +946,9 @@ export class FishingSimulation {
       this.hookSway = Math.sin(this.time * 3.2) * 6;
 
       this.checkTreasurePickup();
+      if (this.canTriggerLuhuaLegendOmen()) {
+        this.triggerLuhuaLegendOmen();
+      }
 
       if (this.hookDepth >= maxReachable) {
         this.hookDepth = maxReachable;
@@ -668,6 +968,9 @@ export class FishingSimulation {
       this.hookDepth = Math.max(1.2, Math.min(maxReachable, this.hookDepth + driftM * dt));
       this.hookSway = Math.sin(this.time * 2.4) * 9;
       this.checkTreasurePickup();
+      if (this.canTriggerLuhuaLegendOmen()) {
+        this.triggerLuhuaLegendOmen();
+      }
       this.checkAttractAndBite(dt);
     } else if (this.phase === 'BITE') {
       this.biteTimer -= dt;
@@ -686,9 +989,11 @@ export class FishingSimulation {
       this.updateFight(dt);
     } else if (this.phase === 'RESULT') {
       this.resultElapsed += dt;
-      this.resultTimer -= dt;
-      if (this.resultTimer <= 0) {
-        this.phase = 'IDLE';
+      if (this.resultAutoDismiss) {
+        this.resultTimer -= dt;
+        if (this.resultTimer <= 0) {
+          this.phase = 'IDLE';
+        }
       }
     }
 
@@ -858,7 +1163,11 @@ export class FishingSimulation {
       } else {
         sw.x += sw.dir * sw.speed * dt;
         if (sw.x < -150 || sw.x > WORLD_W + 150) {
-          this.swimmers[i] = this.spawnSwimmer(speciesList, false);
+          const useFf = Boolean(
+            this.fireflyEvent?.state === 'ACTIVE' && this.fireflyEvent.boostedSpawnsLeft > 0
+          );
+          if (useFf) this.fireflyEvent.boostedSpawnsLeft -= 1;
+          this.swimmers[i] = this.spawnSwimmer(speciesList, false, { useFireflyBoost: useFf });
         }
       }
     }
@@ -1052,8 +1361,13 @@ export class FishingSimulation {
   }
 
   completeCatch() {
+    // 严格单次入账守卫：防止连点或边界帧竞争导致同一尾鱼重复结算
+    if (this.phase !== 'FIGHT' || !this.fightFish) return;
     const sp = this.fightFish;
     const caughtVariant = normalizeVariant(this.fightVariant);
+    this.fightFish = null;
+    this.phase = 'RESULT';
+
     const outcome = this.sm.addCatch(sp, this.fightWeight, this.fightStartDepth, caughtVariant);
     const duraCost =
       sp.rarity === 'secret' || sp.rarity === 'mythic'
@@ -1085,9 +1399,17 @@ export class FishingSimulation {
       sp.rarity === 'secret' || sp.rarity === 'boss' || sp.rarity === 'mythic' || sp.rarity === 'rare';
     const isVar = isSpecialVariant(caughtVariant);
 
-    this.phase = 'RESULT';
+    // 默认等待主动操作；仅开启快速模式且为「普通重复鱼」（非首获、非异变、非破纪、非奇珍/领主/神兽/秘珍）允许自动收起
+    const canAutoDismiss =
+      Boolean(this.sm.state.quickResultMode) &&
+      !outcome.isNewSpecies &&
+      !isVar &&
+      !outcome.isRecordBreak &&
+      !isRareTier;
+
     this.resultElapsed = 0;
-    this.resultTimer = outcome.isNewVariant ? 5.2 : isVar || isRareTier || outcome.isNewSpecies ? 4.4 : 3.2;
+    this.resultAutoDismiss = canAutoDismiss;
+    this.resultTimer = canAutoDismiss ? 1.6 : 0;
     this.holdingInput = false;
     this.hookDepth = 0;
     this.activeSwimmer = null;
@@ -1134,6 +1456,7 @@ export class FishingSimulation {
 
     this.phase = 'RESULT';
     this.resultElapsed = 0;
+    this.resultAutoDismiss = true;
     this.resultTimer = 2.0;
     this.holdingInput = false;
     this.hookDepth = 0;
@@ -1161,6 +1484,7 @@ export class FishingSimulation {
     }
     this.phase = 'RESULT';
     this.resultElapsed = 0;
+    this.resultAutoDismiss = true;
     this.resultTimer = 2.0;
     this.holdingInput = false;
     this.hookDepth = 0;

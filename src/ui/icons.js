@@ -85,6 +85,23 @@ export const ICONS = {
 
   // 收入别院
   pondIn: `<svg class="gf-ico" viewBox="0 0 24 24" ${SVG_BASE}><path d="M12 4v10M8.5 10.5L12 14l3.5-3.5"/><path d="M4 16.5c2 1.2 4 1.2 6 0s4-1.2 6 0 4 1.2 4 0"/><path d="M5 19.5c2 1 4 1 6 0s4-1 6 0 3 1 3 0"/></svg>`,
+
+  // ==================== 青溪古镇「烟火人间」32×32 单色器物与典籍线绘（源自 views.js） ====================
+  kitCodex: `<svg class="gf-ico kit-ico" viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M1 7Q9 3 16 8Q23 3 31 7V27Q23 23 16 28Q9 23 1 27ZM16 8V28M5 12L12 13M5 17L12 18M20 13L27 12M20 18L27 17"/></svg>`,
+  kitMap: `<svg class="gf-ico kit-ico" viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M2 7L11 3L21 7L30 3V25L21 29L11 25L2 29ZM11 3V25M21 7V29M4 20L10 12L15 18L19 13L26 21"/></svg>`,
+  kitArchive: `<svg class="gf-ico kit-ico" viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 5H25Q30 5 27 10H8M8 6V24M25 10V28H5Q1 26 5 23H21Q24 24 21 28M13 14H21M13 18H18"/></svg>`,
+  kitCoin: `<svg class="gf-ico kit-ico" viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M16 2A14 14 0 1 0 16 30A14 14 0 1 0 16 2M11 11H21V21H11Z"/></svg>`,
+  kitBoat: `<svg class="gf-ico kit-ico" viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M1 20Q16 23 31 18L26 25H6ZM7 20Q7 8 13 8H21Q27 9 26 19M13 8Q18 9 17 20M2 29Q7 27 12 29T22 29T30 29"/></svg>`,
+  kitWheat: `<svg class="gf-ico kit-ico" viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 30L25 3M12 21Q4 20 6 11Q13 14 12 21ZM12 22Q20 17 24 22Q17 29 12 22ZM17 14Q10 12 14 5Q20 8 17 14ZM18 15Q24 8 29 14Q25 19 18 15ZM21 9Q20 3 27 1Q29 7 21 9Z"/></svg>`,
+  kitWorm: `<svg class="gf-ico kit-ico" viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 26C-1 10 16 31 19 19S3 23 6 10S26 1 28 7M5 28C1 15 19 34 22 20S6 21 9 11S25 6 26 9L28 7"/></svg>`,
+  kitDew: `<svg class="gf-ico kit-ico" viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M16 2C14 9 5 14 6 21C8 34 26 32 26 20Q26 15 16 2ZM11 19Q10 24 15 25"/></svg>`,
+  kitRod: `<svg class="gf-ico kit-ico" viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 30Q9 6 29 3Q11 10 6 30ZM29 3V20Q29 26 25 23L24 20M7 17L10 18"/></svg>`,
+  kitBasket: `<svg class="gf-ico kit-ico" viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 8Q16 -3 24 8M5 8H27L24 12Q33 22 26 28H6Q-1 22 8 12ZM8 12H24M5 18H27M5 23H27M10 12V27M16 12V27M22 12V27"/></svg>`,
+  kitLine: `<svg class="gf-ico kit-ico" viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M26 12A11 11 0 1 1 14 3A8 8 0 1 1 7 14A5 5 0 1 1 13 17L26 21V28Q23 32 21 26"/></svg>`,
+  kitOar: `<svg class="gf-ico kit-ico" viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 29L5 20L12 15L14 16L27 2L30 5L16 18L17 20L11 27Z"/></svg>`,
+  kitLamp: `<svg class="gf-ico kit-ico" viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M11 5H21M16 1V5M10 8Q0 16 10 23H22Q31 16 22 8ZM16 8V23M11 26H21M16 26V31"/></svg>`,
+  kitBox: `<svg class="gf-ico kit-ico" viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="8" width="24" height="18" rx="3"/><path d="M4 15H28M13 15V20H19V15"/></svg>`,
+  kitFishSell: `<svg class="gf-ico kit-ico" viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 16Q11 8 22 12L29 8V24L22 20Q11 24 4 16Z"/><circle cx="11" cy="15" r="1.4" fill="currentColor" stroke="none"/></svg>`,
 };
 
 export function weatherIcon(weatherId) {

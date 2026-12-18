@@ -4,6 +4,7 @@ import { WATERS, getWaterById } from '../config/waters.js';
 import { getFishById } from '../config/fish.js';
 import { getPondTier } from '../config/pond.js';
 import { isSpecialVariant, normalizeVariant, getVariantCodexKey } from '../config/variants.js';
+import { LUHUA_LEGEND_CONFIG } from '../config/luhua.js';
 import {
   getAnglerRankInfo,
   getTodayDateStr,
@@ -132,6 +133,11 @@ export function createInitialState() {
     tripCount: 1,
     totalCaught: 0,
     muted: false,
+    quickResultMode: false, // 可选快速模式：仅允许普通重复鱼自动收起，首获/异变/破纪/领主/神兽永远等待主动关闭
+    uiFlags: {
+      panoramaTipDismissed: false,
+      guideCollapsed: false,
+    },
     lastSavedAt: Date.now(),
   };
 }
@@ -207,6 +213,11 @@ function normalizeLoadedState(parsed) {
     backpack,
     storage,
     pond,
+    quickResultMode: Boolean(parsed.quickResultMode),
+    uiFlags: {
+      ...fallback.uiFlags,
+      ...(parsed.uiFlags && typeof parsed.uiFlags === 'object' ? parsed.uiFlags : {}),
+    },
     lastSavedAt: parsed.lastSavedAt || Date.now(),
   };
   const allIds = [...merged.backpack, ...merged.storage, ...merged.pond.fishes].map((c) => Number(c.uid) || 0);
@@ -793,8 +804,25 @@ export class GameStateManager {
   chatWithNpc(npcId) {
     const npc = getNpcById(npcId);
     const idx = this.state.npcChatIndex[npcId] || 0;
-    const line = npc.chats[idx % npc.chats.length];
-    this.state.npcChatIndex[npcId] = idx + 1;
+    let line = npc.chats[idx % npc.chats.length];
+
+    // V5 隐藏奇遇「老树下的传说」：林娘传闻联动（用既有鱼谱记录切换对白，无新货币或强制任务）
+    if (npcId === 'linniang') {
+      if (!this.state.uiFlags) this.state.uiFlags = {};
+      const hasCaughtBoss = Boolean(this.state.codex?.[LUHUA_LEGEND_CONFIG.bossSpeciesId]);
+      const luhuaUnlocked = this.state.boatLevel >= 1 || this.state.currentWaterId === 'luhua';
+      if (hasCaughtBoss && !this.state.uiFlags.luhuaLegendAfterHeard) {
+        line = LUHUA_LEGEND_CONFIG.linniangAfterCatch;
+        this.state.uiFlags.luhuaLegendAfterHeard = true;
+      } else if (luhuaUnlocked && !hasCaughtBoss && !this.state.uiFlags.luhuaLegendClueHeard) {
+        line = LUHUA_LEGEND_CONFIG.linniangClue;
+        this.state.uiFlags.luhuaLegendClueHeard = true;
+      } else {
+        this.state.npcChatIndex[npcId] = idx + 1;
+      }
+    } else {
+      this.state.npcChatIndex[npcId] = idx + 1;
+    }
 
     let gain = 0;
     if (!this.state.npcChattedThisTrip[npcId]) {
@@ -1202,5 +1230,64 @@ export class GameStateManager {
     this.state.muted = !this.state.muted;
     this.emit();
     return this.state.muted;
+  }
+
+  setQuickResultMode(enabled) {
+    this.state.quickResultMode = Boolean(enabled);
+    this.emit();
+    return this.state.quickResultMode;
+  }
+
+  dismissPanoramaTip() {
+    if (!this.state.uiFlags) this.state.uiFlags = { panoramaTipDismissed: false, guideCollapsed: false };
+    this.state.uiFlags.panoramaTipDismissed = true;
+    this.emit();
+  }
+
+  toggleGuideCollapsed() {
+    if (!this.state.uiFlags) this.state.uiFlags = { panoramaTipDismissed: false, guideCollapsed: false };
+    this.state.uiFlags.guideCollapsed = !this.state.uiFlags.guideCollapsed;
+    this.emit();
+    return this.state.uiFlags.guideCollapsed;
+  }
+
+  /**
+   * 单条可折叠新手目标（完全基于既有数据推导，零货币奖励；石灯已解锁视为全部完成，老档不强迫重做）
+   */
+  getNoviceGuideTarget() {
+    const pond = this.ensurePondState();
+    if (pond.unlockedDecors?.pond_lamp) return null;
+
+    const totalCaught = Number(this.state.totalCaught) || Object.keys(this.state.codex || {}).length;
+    if (totalCaught <= 0) {
+      return {
+        step: 1,
+        title: '首竿试水',
+        desc: '点底轮抛竿入水，钓起第一尾青溪游鱼。',
+      };
+    }
+
+    if (!pond.unlockedDecors?.pond_lotus && pond.fishes.length === 0) {
+      return {
+        step: 2,
+        title: '初辟别院',
+        desc: '将一尾鱼收入青溪别院，解锁庭院初绽荷花。',
+      };
+    }
+
+    const cap = this.getPondCapacity();
+    const distinct = new Set(pond.fishes.map((f) => f.fishId)).size;
+    if (pond.fishes.length >= cap && distinct < 3) {
+      return {
+        step: 3,
+        title: '点亮古灯',
+        desc: `鱼池已满且含同种鱼（${distinct}/3种），请先移回一尾至背箱，再换不同鱼类入池。`,
+      };
+    }
+    return {
+      step: 3,
+      title: '点亮古灯',
+      desc: `令三种不同鱼类同池游弋（当前 ${distinct}/3 种，同种不重复计）。`,
+    };
   }
 }

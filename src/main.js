@@ -1,6 +1,12 @@
 import { BAITS } from './config/items.js';
 import { getFishById, getFishByWater } from './config/fish.js';
 import { ART_PALETTE } from './config/artAssets.js';
+import { WEATHERS } from './config/weather.js';
+import {
+  LUHUA_FIREFLY_CONFIG,
+  LUHUA_LEGEND_CONFIG,
+  getLuhuaBandByDepth,
+} from './config/luhua.js';
 import {
   SPECIAL_VARIANT_IDS,
   pickVariant,
@@ -16,6 +22,8 @@ import { CanvasRenderer } from './render/canvasRenderer.js';
 import {
   prewarmWaterAssets,
   preloadVariantSkins,
+  preloadTownScene,
+  scheduleIdle,
   getVariantFishAsset,
   _setVariantAssetFailedForTest,
 } from './render/assetLoader.js';
@@ -52,9 +60,15 @@ const btnSave = document.getElementById('btn-save');
 const btnDebug = document.getElementById('btn-debug');
 const elTownBadge = document.getElementById('btn-town-badge');
 const elToast = document.getElementById('toast-banner');
+const elPanoTip = document.getElementById('panorama-legend-tip');
+const btnPanoTipClose = document.getElementById('btn-pano-tip-close');
+const elNoviceGuide = document.getElementById('novice-guide');
+const elCatchBackdrop = document.getElementById('catch-result-backdrop');
 const elCatchActions = document.getElementById('catch-result-actions');
 const btnCatchToPond = document.getElementById('btn-catch-to-pond');
 const btnCatchSkip = document.getElementById('btn-catch-skip');
+const btnCatchClose = document.getElementById('btn-catch-close');
+const chkQuickResult = document.getElementById('chk-quick-result');
 const startOverlay = document.getElementById('start-overlay');
 const btnStart = document.getElementById('start');
 const btnStartCodex = document.getElementById('btn-start-codex');
@@ -119,8 +133,13 @@ function prewarmCurrentWater() {
   const fids = getFishByWater(wid).map((f) => f.id);
   prewarmWaterAssets(wid, fids);
   preloadVariantSkins();
+  scheduleIdle(() => preloadTownScene({ priority: 'low' }), 1500);
 }
 
+// 首页可交互后空闲预取青溪古镇底图与热区，避免首次进镇闪现空按钮
+scheduleIdle(() => preloadTownScene({ priority: 'low' }), 1800);
+
+let pondInZenMode = false;
 const pondUI = new PondUIController(sm, audio, {
   getWeather: () => sim.weather,
   onReturnTown: () => {
@@ -128,6 +147,10 @@ const pondUI = new PondUIController(sm, audio, {
   },
   onOpenBags: () => {
     townUI.openTown('bags');
+  },
+  onZenChange: (zen) => {
+    pondInZenMode = Boolean(zen);
+    syncNoviceGuideAndTips();
   },
   onToast: showToast,
 });
@@ -138,6 +161,7 @@ function announcePondPutResult(res) {
 
 const townUI = new TownUIController(sm, audio, {
   enableDebug: IS_DEBUG_MODE,
+  getWeather: () => sim.weather,
   onOpenPond: () => {
     pondUI.open();
   },
@@ -178,6 +202,65 @@ const townUI = new TownUIController(sm, audio, {
           added += 1;
         }
         showToast(`开发测试：已生成墨染/金鳞/月华/龙纹青鲤共 ${added} 尾（已录入异珍录并受保护）`);
+      }
+    : null,
+  onDevGotoLuhua: IS_DEBUG_MODE
+    ? () => {
+        if (sm.state.boatLevel < 1) sm.state.boatLevel = 1;
+        sm.state.currentWaterId = 'luhua';
+        sm.state.durability = sm.getMaxDurability();
+        sm.emit();
+        townUI.closeTown();
+        sim.cancelCast();
+        sim.populateWater({ rotateWeather: false });
+        prewarmCurrentWater();
+        updateHud();
+        showToast('开发测试：已直达【芦花幽泽】');
+      }
+    : null,
+  onDevTriggerFirefly: IS_DEBUG_MODE
+    ? () => {
+        if (sm.state.boatLevel < 1) sm.state.boatLevel = 1;
+        if (sm.state.currentWaterId !== 'luhua') {
+          sm.state.currentWaterId = 'luhua';
+          sm.emit();
+          sim.cancelCast();
+          sim.populateWater({ rotateWeather: false });
+          prewarmCurrentWater();
+        }
+        sim.weather = WEATHERS.find((w) => w.id === 'night') || WEATHERS[3];
+        audio.setWeatherAmbience?.('night');
+        sim.maybeSpawnFireflyCandidate({ force: true });
+        if (sim.fireflyEvent) {
+          // 优先放到船右侧或左侧较近且不与普通鱼窝重叠的位置，便于本机开发立刻移舟 3 秒体验
+          const rightCand = Math.min(WORLD_W - 240, sim.boatX + 140);
+          const leftCand = Math.max(240, sim.boatX - 140);
+          const minDist = LUHUA_FIREFLY_CONFIG.minDistFromHotspotPx;
+          if (Math.abs(rightCand - sim.hotspot.x) >= minDist) {
+            sim.fireflyEvent.x = rightCand;
+          } else if (Math.abs(leftCand - sim.hotspot.x) >= minDist) {
+            sim.fireflyEvent.x = leftCand;
+          }
+        }
+        updateHud();
+        showToast('开发测试：芦花星夜已召出流萤，移舟停三息即可聚灵');
+      }
+    : null,
+  onDevTriggerLuhuaLegend: IS_DEBUG_MODE
+    ? () => {
+        if (sm.state.boatLevel < 1) sm.state.boatLevel = 1;
+        if (sm.state.currentWaterId !== 'luhua') {
+          sm.state.currentWaterId = 'luhua';
+          sm.emit();
+          sim.cancelCast();
+          sim.populateWater({ rotateWeather: false });
+          prewarmCurrentWater();
+        }
+        sim.weather = WEATHERS.find((w) => w.id === 'dusk') || WEATHERS[2];
+        audio.setWeatherAmbience?.('dusk');
+        sim.triggerLuhuaLegendOmen({ force: true });
+        updateHud();
+        showToast('开发测试：已触发【老树下的传说】泥沙与百年玄鲶巨影预兆');
       }
     : null,
   onToast: showToast,
@@ -285,6 +368,7 @@ function updateActionButtons() {
   elReelWrap.classList.toggle('in-fight', inFight);
   elBottomDock?.classList.toggle('in-fight', inFight);
   syncCatchResultActions();
+  syncNoviceGuideAndTips();
 
   if (inFight) {
     const tPct = Math.max(0, Math.min(100, sim.fightTension));
@@ -306,7 +390,11 @@ function updateActionButtons() {
   }
 
   if (ph === 'IDLE' || ph === 'RESULT') {
-    elPrimaryText.innerHTML = sim.isDropInHotspot() ? '鱼窝<br />抛竿' : '抛竿<br />入水';
+    elPrimaryText.innerHTML = sim.isDropInFirefly()
+      ? '萤火<br />落钩'
+      : sim.isDropInHotspot()
+        ? '鱼窝<br />抛竿'
+        : '抛竿<br />入水';
     btnSubLeft.textContent = '山海鱼谱';
     btnSubLeft.dataset.mode = 'codex';
   } else if (ph === 'SINKING') {
@@ -356,39 +444,106 @@ function isAnyModalOpen() {
   return townUI.isOpen() || pondUI.isOpen() || !startOverlay.classList.contains('hidden');
 }
 
-let lastCatchActionKey = '';
-function syncCatchResultActions() {
-  if (!elCatchActions) return;
-  const res = sim.phase === 'RESULT' ? sim.lastResult : null;
-  const show = Boolean(
-    res &&
-      res.type === 'CAUGHT' &&
-      res.storedInBackpack &&
-      res.catchItem?.instanceId &&
-      !isAnyModalOpen()
-  );
-  elCatchActions.classList.toggle('hidden', !show);
-  if (!show) {
-    lastCatchActionKey = '';
+let lastGuideRenderKey = '';
+function syncNoviceGuideAndTips() {
+  const modalOpen = isAnyModalOpen();
+  const inFight = sim.phase === 'FIGHT';
+  const inResult = sim.phase === 'RESULT';
+
+  // 1. 全景位置条首次色标说明
+  if (elPanoTip) {
+    const dismissed = Boolean(sm.state.uiFlags?.panoramaTipDismissed);
+    const showTip = !dismissed && !modalOpen && !inFight && !inResult;
+    elPanoTip.classList.toggle('hidden', !showTip);
+  }
+
+  // 2. 单条可折叠新手目标（搏鱼、静观、启动页、或石灯已解锁时自动隐藏；无任何货币奖励）
+  if (!elNoviceGuide) return;
+  const target = sm.getNoviceGuideTarget();
+  const startHidden = startOverlay.classList.contains('hidden');
+  const shouldShow = Boolean(target && startHidden && !inFight && !inResult && !pondInZenMode && !townUI.isOpen());
+  elNoviceGuide.classList.toggle('hidden', !shouldShow);
+  if (!shouldShow) {
+    lastGuideRenderKey = '';
     return;
   }
 
-  const iid = res.catchItem.instanceId;
+  const collapsed = Boolean(sm.state.uiFlags?.guideCollapsed);
+  const topPx = elPanoTip && !elPanoTip.classList.contains('hidden') ? 132 : 104;
+  const key = `${target.step}:${target.desc}:${collapsed}:${topPx}`;
+  if (key === lastGuideRenderKey) return;
+  lastGuideRenderKey = key;
+
+  elNoviceGuide.style.top = `${topPx}px`;
+  if (collapsed) {
+    elNoviceGuide.innerHTML = `
+      <button class="guide-pill collapsed" id="btn-toggle-guide" title="展开当前目标">
+        <span class="guide-badge">目标 ${target.step}/3</span>
+        <span>${target.title} ▸</span>
+      </button>
+    `;
+  } else {
+    elNoviceGuide.innerHTML = `
+      <button class="guide-pill" id="btn-toggle-guide" title="点击收起目标">
+        <div class="guide-body">
+          <div class="guide-title">
+            <span><i class="guide-badge">目标 ${target.step}/3</i> ${target.title}</span>
+            <span style="font-size:10px;color:var(--muted);">收起 ▾</span>
+          </div>
+          <div class="guide-desc">${target.desc}</div>
+        </div>
+      </button>
+    `;
+  }
+  document.getElementById('btn-toggle-guide')?.addEventListener('click', () => {
+    sm.toggleGuideCollapsed();
+    syncNoviceGuideAndTips();
+  });
+}
+
+btnPanoTipClose?.addEventListener('click', () => {
+  sm.dismissPanoramaTip();
+  syncNoviceGuideAndTips();
+});
+
+let lastCatchActionKey = '';
+let catchPondMoving = false;
+function syncCatchResultActions() {
+  if (!elCatchActions) return;
+  const res = sim.phase === 'RESULT' ? sim.lastResult : null;
+  const isCaughtResult = Boolean(res && res.type === 'CAUGHT' && !isAnyModalOpen());
+  elCatchBackdrop?.classList.toggle('hidden', !isCaughtResult);
+  elCatchActions.classList.toggle('hidden', !isCaughtResult);
+
+  if (!isCaughtResult) {
+    lastCatchActionKey = '';
+    catchPondMoving = false;
+    return;
+  }
+
+  if (chkQuickResult) {
+    chkQuickResult.checked = Boolean(sm.state.quickResultMode);
+  }
+
+  const iid = res.catchItem?.instanceId || '';
   const pond = sm.getPondState();
   const cap = sm.getPondCapacity();
-  const alreadyInPond = pond.fishes.some((f) => f.instanceId === iid);
-  const stillInBackpack = sm.state.backpack.some((f) => f.instanceId === iid);
+  const alreadyInPond = Boolean(iid && pond.fishes.some((f) => f.instanceId === iid));
+  const stillInBackpack = Boolean(iid && res.storedInBackpack && sm.state.backpack.some((f) => f.instanceId === iid));
   const pondFull = pond.fishes.length >= cap;
-  const key = `${iid}:${alreadyInPond}:${stillInBackpack}:${pond.fishes.length}/${cap}`;
+  const key = `${iid}:${alreadyInPond}:${stillInBackpack}:${pond.fishes.length}/${cap}:${sm.state.quickResultMode}`;
   if (key === lastCatchActionKey) return;
   lastCatchActionKey = key;
 
-  if (alreadyInPond) {
+  if (!res.storedInBackpack) {
     btnCatchToPond.disabled = true;
-    btnCatchToPond.innerHTML = `${ICONS.check}<span>已入青溪别院</span>`;
+    btnCatchToPond.innerHTML = `${ICONS.pondIn}<span>鱼护已满</span>`;
+  } else if (alreadyInPond) {
+    btnCatchToPond.disabled = true;
+    btnCatchToPond.innerHTML = `${ICONS.check}<span>已入别院</span>`;
   } else if (!stillInBackpack) {
     btnCatchToPond.disabled = true;
-    btnCatchToPond.innerHTML = `${ICONS.pondIn}<span>已移出鱼护</span>`;
+    btnCatchToPond.innerHTML = `${ICONS.pondIn}<span>已移出</span>`;
   } else if (pondFull) {
     btnCatchToPond.disabled = true;
     btnCatchToPond.innerHTML = `${ICONS.lotus}<span>别院已满 (${pond.fishes.length}/${cap})</span>`;
@@ -398,25 +553,52 @@ function syncCatchResultActions() {
   }
 }
 
-btnCatchToPond?.addEventListener('click', () => {
-  const res = sim.lastResult;
-  if (sim.phase !== 'RESULT' || res?.type !== 'CAUGHT' || !res.catchItem?.instanceId) return;
-  const moveRes = sm.moveFishToPond(res.catchItem.instanceId, 'backpack');
-  if (moveRes.ok) {
-    announcePondPutResult(moveRes);
-    // 略延长展示时间，让玩家看清已入池反馈
-    sim.resultTimer = Math.max(sim.resultTimer, 1.4);
-  } else {
-    showToast(moveRes.msg);
-  }
-  syncCatchResultActions();
+// 透明遮罩拦截点穿，防止欣赏鱼获卷轴时误触抛竿或移舟
+elCatchBackdrop?.addEventListener('pointerdown', (e) => {
+  e.preventDefault();
+  e.stopPropagation();
 });
 
-btnCatchSkip?.addEventListener('click', () => {
+btnCatchToPond?.addEventListener('click', (e) => {
+  e.stopPropagation();
+  if (catchPondMoving || btnCatchToPond.disabled) return;
+  const res = sim.lastResult;
+  if (sim.phase !== 'RESULT' || res?.type !== 'CAUGHT' || !res.catchItem?.instanceId) return;
+  catchPondMoving = true;
+  btnCatchToPond.disabled = true;
+  try {
+    const moveRes = sm.moveFishToPond(res.catchItem.instanceId, 'backpack');
+    if (moveRes.ok) {
+      announcePondPutResult(moveRes);
+    } else {
+      showToast(moveRes.msg);
+    }
+  } finally {
+    catchPondMoving = false;
+    lastCatchActionKey = '';
+    syncCatchResultActions();
+  }
+});
+
+btnCatchSkip?.addEventListener('click', (e) => {
+  e.stopPropagation();
   if (sim.phase === 'RESULT') {
     sim.castLine();
     syncCatchResultActions();
   }
+});
+
+btnCatchClose?.addEventListener('click', (e) => {
+  e.stopPropagation();
+  if (sim.phase === 'RESULT') {
+    sim.dismissResult();
+    syncCatchResultActions();
+  }
+});
+
+chkQuickResult?.addEventListener('change', () => {
+  const on = sm.setQuickResultMode(chkQuickResult.checked);
+  showToast(on ? '已开启快速模式：仅普通重复鱼自动收起，珍稀/首获/异变仍需手动关闭' : '已切回默认模式：所有鱼获均等待主动操作');
 });
 
 function onPrimaryDown(e) {
@@ -523,6 +705,12 @@ function triggerStartSail() {
 }
 
 window.addEventListener('keydown', (e) => {
+  if (e.code === 'Escape') {
+    if (townUI.handleEscapeKey()) {
+      e.preventDefault();
+      return;
+    }
+  }
   if (e.code === 'ArrowLeft' || e.code === 'KeyA' || e.code === 'ArrowRight' || e.code === 'KeyD') {
     if (!isAnyModalOpen()) {
       keysDown.add(e.code);
@@ -1031,6 +1219,215 @@ window.__omGame = {
         );
       })(),
       detail: '10k-dist + 4-variants + exclusive/fallback + autoProtect + permanentCodex + lampSameSpeciesGuard',
+    };
+
+    checks.v25AndV41Regression = {
+      pass: (() => {
+        // 1. 0.36斤与0.24斤同种白鲦独立转仓 + 鱼谱最高纪录不回退
+        const rsm = new GameStateManager({ persist: false });
+        const minnow = getFishById('silver_minnow');
+        const m36 = rsm.addCatch(minnow, 0.36, 3, 'normal').catchItem;
+        const m24 = rsm.addCatch(minnow, 0.24, 4, 'normal').catchItem;
+        const codexNotRegressed =
+          m36.instanceId !== m24.instanceId &&
+          rsm.state.codex.silver_minnow.maxWeight === 0.36 &&
+          rsm.state.codex.silver_minnow.count === 2;
+        const move36 = rsm.moveFishToPond(m36.instanceId, 'backpack');
+        const move24 = rsm.moveToStorage(m24.instanceId);
+        const independentMovesOk =
+          move36.ok &&
+          move24.ok &&
+          rsm.state.pond.fishes.length === 1 &&
+          rsm.state.pond.fishes[0].weight === 0.36 &&
+          rsm.state.storage.length === 1 &&
+          rsm.state.storage[0].weight === 0.24;
+
+        // 2. 独立鱼种 golden_dragon_carp 与 glass_koi 绝不误用 V3 专图
+        const bossAndSecretIndependent =
+          resolveExclusiveSkin('golden_dragon_carp', 'gold') === null &&
+          resolveExclusiveSkin('golden_dragon_carp', 'dragon') === null &&
+          resolveExclusiveSkin('glass_koi', 'moon') === null &&
+          resolveExclusiveSkin('glass_koi', 'ink') === null;
+
+        // 3. 结算防重入（重复调用 completeCatch 仅入账一次）+ 默认等待主动关闭 + 快速模式仅普鱼重复自动收起
+        const rsim = new FishingSimulation(rsm, noopAudio);
+        const beforeTotal = rsm.state.totalCaught;
+        rsim.activeSwimmer = rsim.makeSwimmer(minnow, true, 'normal');
+        rsim.biteElapsed = 0.5;
+        rsim.startFight();
+        rsim.completeCatch();
+        rsim.completeCatch(); // 第二次应被严格拦截
+        const singleLedgerOk = rsm.state.totalCaught === beforeTotal + 1 && rsim.resultAutoDismiss === false;
+
+        // 开启快速模式：普通重复白鲦允许自动收起，但异变鱼必须等待主动关闭
+        rsm.setQuickResultMode(true);
+        rsim.activeSwimmer = rsim.makeSwimmer(minnow, true, 'normal');
+        rsim.startFight();
+        rsim.fightWeight = 0.25; // 非破纪录的普通重复鱼
+        rsim.completeCatch();
+        const quickCommonAuto = rsim.resultAutoDismiss === true;
+
+        rsim.activeSwimmer = rsim.makeSwimmer(minnow, true, 'ink');
+        rsim.startFight();
+        rsim.completeCatch();
+        const quickVariantManual = rsim.resultAutoDismiss === false;
+
+        // 4. 存储写入失败时原子回滚校验（使用完全隔离的内存实例，绝不触碰真实 localStorage）
+        const failSm = new GameStateManager({ persist: false });
+        const c1 = failSm.addCatch(minnow, 0.4, 3, 'normal').catchItem;
+        failSm.saveToSlot = () => ({ ok: false, msg: '模拟存储失败' });
+        failSm.persist = true;
+        const failedPut = failSm.moveFishToPond(c1.instanceId, 'backpack');
+        failSm.persist = false;
+        const rollbackOk =
+          !failedPut.ok &&
+          failSm.state.pond.fishes.length === 0 &&
+          failSm.state.backpack.some((x) => x.instanceId === c1.instanceId);
+
+        // 5. 新手单目标引导按数据推进并在石灯解锁后自动完成隐藏
+        const gsm = new GameStateManager({ persist: false });
+        const g1 = gsm.getNoviceGuideTarget()?.step === 1;
+        const gf1 = gsm.addCatch(minnow, 0.36, 3, 'normal').catchItem;
+        const g2 = gsm.getNoviceGuideTarget()?.step === 2;
+        gsm.moveFishToPond(gf1.instanceId, 'backpack');
+        const g3 = gsm.getNoviceGuideTarget()?.step === 3;
+        const gf2 = gsm.addCatch(getFishById('qingxi_carp'), 2.1, 6, 'normal').catchItem;
+        const gf3 = gsm.addCatch(getFishById('mandarin_fish'), 3.1, 10, 'normal').catchItem;
+        gsm.moveFishToPond(gf2.instanceId, 'backpack');
+        gsm.moveFishToPond(gf3.instanceId, 'backpack');
+        const gDone = gsm.getNoviceGuideTarget() === null;
+
+        return Boolean(
+          codexNotRegressed &&
+            independentMovesOk &&
+            bossAndSecretIndependent &&
+            singleLedgerOk &&
+            quickCommonAuto &&
+            quickVariantManual &&
+            rollbackOk &&
+            g1 &&
+            g2 &&
+            g3 &&
+            gDone
+        );
+      })(),
+      detail: '0.36/0.24-minnow + independent-boss/secret + single-ledger + quick-mode-guard + storage-rollback + novice-guide',
+    };
+
+    checks.luhuaV5Mechanics = {
+      pass: (() => {
+        // 1. 展示分层边界归属（0-12 芦影浅滩 / 12-24 琥珀幽潭 / 24-36 玄泽深处，边界归更深层）
+        const bandsOk =
+          getLuhuaBandByDepth(0).name === '芦影浅滩' &&
+          getLuhuaBandByDepth(11.9).name === '芦影浅滩' &&
+          getLuhuaBandByDepth(12).name === '琥珀幽潭' &&
+          getLuhuaBandByDepth(24).name === '玄泽深处' &&
+          getLuhuaBandByDepth(36).name === '玄泽深处';
+
+        // 2. 芦花 7 种鱼绝不套用青溪 V3 专图
+        const luhuaFish = getFishByWater('luhua');
+        const noQingxiOverride =
+          luhuaFish.length === 7 &&
+          luhuaFish.every((f) => SPECIAL_VARIANT_IDS.every((v) => resolveExclusiveSkin(f.id, v) === null));
+
+        // 3. 萤火聚灵：同昼夜防刷取 + 与普通鱼窝不重叠 + 移开/抛竿重置蓄力 + 3秒激活 + 非命中不消耗 + 命中消耗 + 夜转昼清理不重抽搏鱼
+        const lsm = new GameStateManager({ persist: false });
+        lsm.state.boatLevel = 1;
+        lsm.state.currentWaterId = 'luhua';
+        const lsim = new FishingSimulation(lsm, noopAudio);
+        lsim.weather = WEATHERS.find((w) => w.id === 'night');
+        lsim.populateWater({ rotateWeather: false });
+
+        const spawnedFirst = Boolean(lsim.fireflyEvent && lsim.fireflyEvent.state === 'CANDIDATE');
+        const noHotspotOverlap =
+          spawnedFirst && Math.abs(lsim.fireflyEvent.x - lsim.hotspot.x) >= LUHUA_FIREFLY_CONFIG.minDistFromHotspotPx;
+
+        // 同夜重新进图不得重复刷取
+        lsim.fireflyEvent = null;
+        const blockedSameNight = !lsim.maybeSpawnFireflyCandidate();
+
+        // 强制唤出测试蓄力中断与 3 秒激活
+        lsim.maybeSpawnFireflyCandidate({ force: true });
+        lsim.boatX = lsim.fireflyEvent.x;
+        lsim.boatVx = 0;
+        for (let i = 0; i < 30; i++) lsim.update(0.05); // 1.5s
+        const halfCharged = lsim.fireflyEvent.charge > 1.0 && lsim.fireflyEvent.state === 'CANDIDATE';
+        // 移开船应仅重置蓄力，保留候选点
+        lsim.boatX = Math.max(200, lsim.fireflyEvent.x - 140);
+        lsim.update(0.05);
+        const resetOnMove = lsim.fireflyEvent && lsim.fireflyEvent.charge === 0 && lsim.fireflyEvent.state === 'CANDIDATE';
+
+        // 停回中心静候满 3 秒激活
+        lsim.boatX = lsim.fireflyEvent.x;
+        for (let i = 0; i < 65; i++) lsim.update(0.05); // 3.25s
+        const activated = lsim.fireflyEvent && lsim.fireflyEvent.state === 'ACTIVE';
+
+        // 非命中抛竿不消耗 ACTIVE
+        lsim.boatX = lsim.fireflyEvent.x > 800 ? 220 : 1380;
+        lsim.castLine();
+        const keptOnMiss = Boolean(lsim.fireflyEvent && lsim.fireflyEvent.state === 'ACTIVE' && !lsim.inFireflyCast);
+        lsim.cancelCast();
+
+        // 命中有效落点则消耗且不与鱼窝叠乘
+        lsim.boatDir = 1;
+        lsim.boatX = lsim.fireflyEvent.x - 145;
+        lsim.castLine();
+        const consumedOnHit = Boolean(lsim.inFireflyCast && !lsim.inHotspotCast && lsim.fireflyEvent === null);
+        lsim.cancelCast();
+
+        // 夜转昼清理特效，且已上钩鱼继续原搏斗不重抽
+        lsim.maybeSpawnFireflyCandidate({ force: true });
+        const hookedSw = lsim.makeSwimmer(getFishById('moon_eel'), true, 'moon');
+        lsim.activeSwimmer = hookedSw;
+        lsim.startFight();
+        lsim.cycleWeather(); // night -> sunny
+        const fightPreservedOnDawn =
+          lsim.fireflyEvent === null && lsim.phase === 'FIGHT' && lsim.fightVariant === 'moon';
+        lsim.phase = 'IDLE';
+
+        // 空候选池回退 & 独立关闭开关
+        lsm.state.currentBaitId = 'mythic_elixir';
+        const fallbackSw = lsim.spawnSwimmer([getFishById('reed_loach')], true, { useFireflyBoost: true });
+        const emptyPoolFallbackOk = Boolean(fallbackSw && fallbackSw.species.id === 'reed_loach');
+
+        // 4. 老树下的传说：林娘线索 -> 捕获玄鲶后自动切换对白；条件满足时仅触发 1 次且不点亮图鉴
+        const clueChat = lsm.chatWithNpc('linniang');
+        const clueOk = clueChat.line === LUHUA_LEGEND_CONFIG.linniangClue;
+
+        lsm.state.currentBaitId = 'spirit_bait';
+        lsm.state.baits.spirit_bait = 5;
+        lsim.weather = WEATHERS.find((w) => w.id === 'dusk');
+        lsim.phase = 'HOVERING';
+        lsim.hookDepth = 25;
+        const omenTriggered = lsim.triggerLuhuaLegendOmen();
+        const omenOnceOnly = !lsim.triggerLuhuaLegendOmen();
+        const notAutoCodex = !lsm.state.codex.ancient_shadow_catfish;
+
+        lsm.addCatch(getFishById('ancient_shadow_catfish'), 55, 30, 'normal');
+        const afterChat = lsm.chatWithNpc('linniang');
+        const afterChatSwitched = afterChat.line === LUHUA_LEGEND_CONFIG.linniangAfterCatch;
+
+        return Boolean(
+          bandsOk &&
+            noQingxiOverride &&
+            spawnedFirst &&
+            noHotspotOverlap &&
+            blockedSameNight &&
+            halfCharged &&
+            resetOnMove &&
+            activated &&
+            keptOnMiss &&
+            consumedOnHit &&
+            fightPreservedOnDawn &&
+            emptyPoolFallbackOk &&
+            clueOk &&
+            omenTriggered &&
+            omenOnceOnly &&
+            notAutoCodex &&
+            afterChatSwitched
+        );
+      })(),
+      detail: 'luhua-bands + no-qingxi-override + firefly-charge/hit/miss/dawn/no-farm + old-tree-legend&linniang',
     };
 
     return checks;

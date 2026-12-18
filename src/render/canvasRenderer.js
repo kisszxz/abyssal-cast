@@ -8,6 +8,7 @@ import {
 } from '../engine/fishing.js';
 import { RARITY_META } from '../config/fish.js';
 import { ART_PALETTE } from '../config/artAssets.js';
+import { LUHUA_WEATHER_GRADES, LUHUA_FIREFLY_CONFIG } from '../config/luhua.js';
 import { isSpecialVariant, getVariantMeta } from '../config/variants.js';
 import { perfProfile } from '../engine/perf.js';
 import { drawRealisticFish } from './fishArtist.js';
@@ -16,6 +17,8 @@ import {
   preloadEssentialAssets,
   getBoatAsset,
   getWaterAsset,
+  getWaterSceneConfig,
+  getWaterSceneLayerAsset,
   getUnderwaterBackdropAsset,
   getUnderwaterConfig,
   getUnderwaterPropAsset,
@@ -81,28 +84,36 @@ export class CanvasRenderer {
       ctx.translate((Math.random() - 0.5) * mag * 2, (Math.random() - 0.5) * mag * 2);
     }
 
-    // 1. 水面以上：天空、远山、云气
+    // 1. 水面以上：天空、远山、云气 + 水域专属天空层（如芦花白鹭滑翔）
     this.drawSkyAndMountains(ctx, water, pal, t, camX);
+    this.drawWaterSceneLayers(ctx, water, 'sky', t, camX);
 
-    // 2. 水下底图（青溪使用 qingxi-depth.webp，其余水域保留渐变）
+    // 2. 水下底图（青溪使用 qingxi-depth.webp，芦花使用 luhua/depth.webp）
     this.drawWaterBackdrop(ctx, water, pal, t, camX);
 
     // 3. 浅水动态焦散（随深度衰减）
     this.drawUnderwaterCaustics(ctx, water, t, camX);
 
+    // 3b. 水域专属水下背景层（芦花倒垂根须裁剪在水下、右下沉木画在鱼群后方绝不遮领主）
+    this.drawWaterSceneLayers(ctx, water, 'underwater_back', t, camX);
+
     // 4. 远/中景水下悬浮颗粒
     this.drawUnderwaterDust(ctx, water, t, camX);
+
+    // 4b. 水域专属水面景物层（芦花左右摇曳芦苇、漂浮枯荷，位于船只后方不遮渔翁与鱼线）
+    this.drawWaterSceneLayers(ctx, water, 'surface_mid', t, camX);
 
     // ---- WORLD SPACE LAYER (translated by -camX) ----
     ctx.save();
     ctx.translate(-camX, 0);
-    // 5. 远处巨影（巨物掠过演出）
+    // 5. 远处巨影（巨物掠过 / 老树下的传说玄鲶预兆）
     this.drawLeviathanPass(ctx, water, t);
     // 6. 中景预留透明水草/岩石素材层
     this.drawUnderwaterProps(ctx, water, 'mid', t, camX);
-    // 7. 水域地标、障碍、灵泉鱼窝、沉水宝物
+    // 7. 水域地标、障碍、灵泉鱼窝、萤火聚灵、沉水宝物
     this.drawWorldLandmarksAndHazards(ctx, water, t);
     this.drawHotspot(ctx, water, t);
+    this.drawFireflyEventWorld(ctx, water, t);
     this.drawTreasures(ctx, water, t);
     // 8. 船只、渔翁、实时弯竿
     this.drawBoatAndAngler(ctx, t);
@@ -110,7 +121,7 @@ export class CanvasRenderer {
     this.drawSwimmers(ctx, water, t);
     // 10. 鱼线、浮漂、鱼钩
     this.drawLineAndHook(ctx, water, t);
-    // 11. 水花、涟漪、飘字
+    // 11. 水花、泥沙、涟漪、飘字
     this.drawParticlesRipplesAndPopups(ctx);
     // 12. 前景预留透明水草/岩石素材 + 近景气泡
     this.drawUnderwaterProps(ctx, water, 'fore', t, camX);
@@ -118,14 +129,16 @@ export class CanvasRenderer {
     ctx.restore();
 
     // ---- SCREEN SPACE FIXED OVERLAYS ----
-    // 13. 迷雾与天气氛围（夜晚只调环境色，不压暗后方提示与 UI）
+    // 13. 迷雾与天气氛围（芦花启用独立秋日四天气调色，夜间保持鱼体清晰可辨）
     this.drawFogOverlayIfNeeded(ctx, water, camX);
-    this.drawWeatherEffects(ctx, t);
+    this.drawWeatherEffects(ctx, water, t);
     this.drawLeviathanCaption(ctx);
     this.drawDangerVignette(ctx, t);
 
-    // 14. 清晰可读的水深标尺、全景条、摇杆与无遮挡搏鱼玉尺
+    // 14. 清晰可读的水深标尺、鱼窝与萤火置顶避让标签、全景条、摇杆与无遮挡搏鱼玉尺
     this.drawDepthLabels(ctx, water);
+    this.drawHotspotLabel(ctx, t);
+    this.drawFireflyOverlay(ctx, t);
     this.drawPanoramaBar(ctx, water);
     this.drawJoystickOverlay(ctx);
     this.drawPhaseHint(ctx, t);
@@ -532,11 +545,10 @@ export class CanvasRenderer {
     if (sil) {
       const drawW = 460;
       const drawH = drawW * (sil.height / Math.max(1, sil.width));
-      if (perfProfile.lowPower) {
-        ctx.drawImage(sil, -drawW * 0.5, -drawH * 0.5, drawW, drawH);
-      } else {
-        this.drawAnimatedFishSprite(ctx, sil, drawW, drawH, t * 2.1, { depthDim: 0 });
-      }
+      // 整尾连续绘制巨影 + 柔和摆动倾角，彻底消除任何分片竖缝
+      const gentleRoll = perfProfile.reducedMotion ? 0 : Math.sin(t * 1.4) * 0.025;
+      ctx.rotate(gentleRoll);
+      ctx.drawImage(sil, -drawW * 0.5, -drawH * 0.5, drawW, drawH);
       // 神秘金色微眸
       const eyeX = drawW * 0.34;
       const eyeY = -drawH * 0.06;
@@ -573,31 +585,236 @@ export class CanvasRenderer {
     void water;
   }
 
-  /** 巨物掠过时的水墨氛围字幕 */
+  /**
+   * 水域专属透明景物层（如 V5 芦花幽泽的 egret / roots / driftwood / reeds-left / reeds-right / lotus）：
+   * 严格按原水线 (waterline = 0.323) 分两段换算纵坐标，不参与碰撞与点击；低性能/减少动态关闭摇曳与滑翔。
+   */
+  drawWaterSceneLayers(ctx, water, zGroup, t, camX) {
+    const sceneCfg = getWaterSceneConfig(water.id);
+    if (!sceneCfg || !Array.isArray(sceneCfg.layers)) return;
+
+    const wl = sceneCfg.waterline || 0.323;
+    const artBottomY = WATER_BOTTOM_Y + 132;
+    const camRatio = (camX - (WORLD_W - STAGE_W) * 0.5) / Math.max(1, WORLD_W - STAGE_W);
+
+    for (const layer of sceneCfg.layers) {
+      if (layer.zGroup !== zGroup) continue;
+      const img = getWaterSceneLayerAsset(water.id, layer.key);
+      if (!img) continue;
+
+      const [u, v, widthRatio] = layer.box;
+      const [ax, ay] = layer.anchor || [0.5, 0.5];
+      const drawW = STAGE_W * widthRatio;
+      const drawH = drawW * ((img.naturalHeight || img.height) / Math.max(1, img.naturalWidth || img.width));
+
+      // 两段纵坐标换算：天空段 [0..wl] -> [0..WATER_SURFACE_Y]；水下段 [wl..1] -> [WATER_SURFACE_Y..artBottomY]
+      let py =
+        v <= wl
+          ? (v / wl) * WATER_SURFACE_Y
+          : WATER_SURFACE_Y + ((v - wl) / Math.max(0.01, 1 - wl)) * (artBottomY - WATER_SURFACE_Y);
+
+      // 轻微水平视差，让移舟时层次通透且两端自然留住景物
+      const parallaxShift = zGroup === 'sky' ? -camRatio * 24 : -camRatio * 34;
+      let px = u * STAGE_W + parallaxShift;
+      let rot = 0;
+
+      if (layer.key === 'egret') {
+        if (!perfProfile.lowPower && !perfProfile.reducedMotion) {
+          // 白鹭缓慢单帧从右向左优雅滑翔循环
+          const cycle = ((t * 14) % (STAGE_W + 220));
+          px = STAGE_W + 100 - cycle;
+          py += Math.sin(t * 1.2) * 7;
+        }
+      } else if (layer.swayPivotBottom && !perfProfile.lowPower && !perfProfile.reducedMotion) {
+        // 秋风吹芦苇以根部为轴轻柔摇曳
+        const phase = layer.key === 'reeds-left' ? 0 : 1.7;
+        rot = Math.sin(t * 1.35 + phase) * 0.042 + Math.sin(t * 0.65 + phase) * 0.018;
+      } else if (layer.floatSurface && !perfProfile.lowPower && !perfProfile.reducedMotion) {
+        // 枯荷低频上下轻浮
+        py += Math.sin(t * 1.1) * 3.2;
+        rot = Math.sin(t * 0.8 + 0.5) * 0.02;
+      }
+
+      ctx.save();
+      if (layer.clipUnderwater) {
+        ctx.beginPath();
+        ctx.rect(0, WATER_SURFACE_Y, STAGE_W, STAGE_H - WATER_SURFACE_Y);
+        ctx.clip();
+      }
+      ctx.globalAlpha = layer.opacity ?? 1;
+      ctx.translate(px, py);
+      if (rot) ctx.rotate(rot);
+      ctx.drawImage(img, -ax * drawW, -ay * drawH, drawW, drawH);
+      ctx.restore();
+    }
+  }
+
+  /** V5 专属玩法「萤火聚灵」世界空间流萤群与光柱 */
+  drawFireflyEventWorld(ctx, water, t) {
+    const ff = this.sim.fireflyEvent;
+    if (!ff || water.id !== 'luhua') return;
+
+    const isActive = ff.state === 'ACTIVE';
+    const pulse = 0.65 + 0.35 * Math.sin(t * 3.8);
+
+    ctx.save();
+    if (isActive) {
+      // 激活态：翡翠萤火灵柱与水面流萤光环
+      const colGrad = ctx.createLinearGradient(ff.x, WATER_SURFACE_Y - 10, ff.x, WATER_BOTTOM_Y);
+      colGrad.addColorStop(0, `rgba(218, 255, 142, ${0.26 * pulse})`);
+      colGrad.addColorStop(0.5, `rgba(128, 232, 190, ${0.12 * pulse})`);
+      colGrad.addColorStop(1, 'rgba(128, 232, 190, 0)');
+      ctx.fillStyle = colGrad;
+      ctx.fillRect(ff.x - ff.hitRadius * 0.72, WATER_SURFACE_Y, ff.hitRadius * 1.44, WATER_BOTTOM_Y - WATER_SURFACE_Y);
+
+      ctx.strokeStyle = `rgba(218, 255, 142, ${0.82 * pulse})`;
+      ctx.lineWidth = 2.4;
+      ctx.beginPath();
+      ctx.ellipse(ff.x, WATER_SURFACE_Y + 2, 58 + Math.sin(t * 3.2) * 8, 10, 0, 0, Math.PI * 2);
+      ctx.stroke();
+    } else {
+      // 候选态：水面柔绿聚光区指示停舟范围
+      const zoneW = STAGE_W * LUHUA_FIREFLY_CONFIG.zoneHalfWidthRatio;
+      ctx.strokeStyle = `rgba(212, 255, 140, ${0.42 * pulse})`;
+      ctx.lineWidth = 1.6;
+      ctx.setLineDash([5, 5]);
+      ctx.beginPath();
+      ctx.ellipse(ff.x, WATER_SURFACE_Y + 3, zoneW, 9, 0, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
+
+    // 舞动的黄绿萤火虫群（低配自动减量，依然清晰标明事件位置）
+    const count = perfProfile.lowPower ? 5 : isActive ? 16 : 11;
+    for (let i = 0; i < count; i++) {
+      const ang = t * (1.2 + (i % 3) * 0.35) + i * 1.7;
+      const spreadX = isActive ? 64 : 44;
+      const fx = ff.x + Math.sin(ang) * spreadX + Math.cos(t * 0.9 + i) * 14;
+      const fy = WATER_SURFACE_Y - 26 - ((i * 19) % 72) + Math.cos(ang * 1.1) * 12;
+      const blink = 0.25 + 0.75 * (0.5 + 0.5 * Math.sin(t * 3.4 + i * 1.3));
+      const r = isActive ? 3.2 : 2.5;
+
+      if (!perfProfile.lowPower) {
+        const g = ctx.createRadialGradient(fx, fy, 0.5, fx, fy, r * 4.2);
+        g.addColorStop(0, `rgba(244, 255, 168, ${0.75 * blink})`);
+        g.addColorStop(1, 'rgba(182, 255, 118, 0)');
+        ctx.fillStyle = g;
+        ctx.beginPath();
+        ctx.arc(fx, fy, r * 4.2, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.fillStyle = `rgba(252, 255, 188, ${0.92 * blink})`;
+      ctx.beginPath();
+      ctx.arc(fx, fy, r, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
+  }
+
+  /** V5「萤火聚灵」屏幕空间置顶进度环与聚灵牌匾（不遮挡船只与搏鱼） */
+  drawFireflyOverlay(ctx, t) {
+    if (this.sim.phase === 'FIGHT' || this.sim.phase === 'RESULT') return;
+    const ff = this.sim.fireflyEvent;
+    if (!ff) return;
+
+    const screenX = ff.x - this.sim.cameraX;
+    if (screenX < 28 || screenX > STAGE_W - 28) return;
+
+    const lx = Math.max(96, Math.min(STAGE_W - 178, screenX));
+    ctx.save();
+
+    if (ff.state === 'CANDIDATE') {
+      const ratio = Math.max(0, Math.min(1, ff.charge / Math.max(0.1, ff.chargeTarget)));
+      if (ratio > 0.02) {
+        // 3 秒静止蓄力环形进度
+        const cy = WATER_SURFACE_Y - 122;
+        ctx.fillStyle = 'rgba(16, 43, 50, 0.86)';
+        ctx.beginPath();
+        ctx.arc(lx, cy, 28, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.strokeStyle = 'rgba(212, 255, 140, 0.24)';
+        ctx.lineWidth = 4;
+        ctx.beginPath();
+        ctx.arc(lx, cy, 22, 0, Math.PI * 2);
+        ctx.stroke();
+
+        ctx.strokeStyle = '#d8ff96';
+        ctx.lineWidth = 4.5;
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        ctx.arc(lx, cy, 22, -Math.PI * 0.5, -Math.PI * 0.5 + Math.PI * 2 * ratio);
+        ctx.stroke();
+
+        ctx.fillStyle = '#f3f9d8';
+        ctx.font = '700 13px "PingFang SC", sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(`${Math.max(0, ff.chargeTarget - ff.charge).toFixed(1)}s`, lx, cy);
+      } else {
+        // 轻量候选指引小签
+        const cy = WATER_SURFACE_Y - 102;
+        ctx.fillStyle = 'rgba(16, 43, 50, 0.84)';
+        ctx.strokeStyle = 'rgba(212, 255, 140, 0.72)';
+        ctx.lineWidth = 1.2;
+        ctx.beginPath();
+        ctx.roundRect(lx - 78, cy - 13, 156, 26, 13);
+        ctx.fill();
+        ctx.stroke();
+        ctx.fillStyle = '#ecffc2';
+        ctx.font = '600 13px "Songti SC", "PingFang SC", serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText('流萤聚处 · 停舟三息', lx, cy + 0.5);
+      }
+    } else if (ff.state === 'ACTIVE') {
+      const cy = Math.max(198, WATER_SURFACE_Y - 118);
+      const pulse = 0.84 + 0.16 * Math.sin(t * 3.4);
+      ctx.fillStyle = 'rgba(16, 43, 50, 0.90)';
+      ctx.strokeStyle = `rgba(216, 255, 150, ${0.88 * pulse})`;
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.roundRect(lx - 86, cy - 14, 172, 28, 14);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = '#eeffca';
+      ctx.font = '700 14px "Songti SC", "PingFang SC", serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(`萤火聚灵 · ${Math.ceil(ff.ttl)}s`, lx, cy + 0.5);
+    }
+
+    ctx.restore();
+  }
+
+  /** 巨物掠过 / 老树下的传说 水墨氛围字幕（绝不遮挡搏鱼） */
   drawLeviathanCaption(ctx) {
+    if (this.sim.phase === 'FIGHT') return;
     const lp = this.sim.leviathanPass;
     if (!lp) return;
     const p = lp.elapsed / (lp.duration + 0.4);
     const alpha = Math.sin(Math.min(1, p) * Math.PI);
     if (alpha <= 0.04) return;
 
+    const text = lp.caption ? `「${lp.caption}」` : '「似有庞然大物，潜于渊底。」';
     ctx.save();
     ctx.globalAlpha = Math.min(0.92, alpha * 1.25);
     const cx = STAGE_W * 0.5;
     const cy = WATER_SURFACE_Y + 96;
-    ctx.fillStyle = 'rgba(16, 43, 50, 0.72)';
-    ctx.strokeStyle = 'rgba(201, 164, 92, 0.48)';
+    ctx.font = '600 17px "Songti SC", "STSong", serif';
+    const boxW = Math.min(STAGE_W - 44, Math.max(336, ctx.measureText(text).width + 44));
+    ctx.fillStyle = 'rgba(16, 43, 50, 0.78)';
+    ctx.strokeStyle = 'rgba(201, 164, 92, 0.52)';
     ctx.lineWidth = 1.2;
     ctx.beginPath();
-    ctx.roundRect(cx - 178, cy - 22, 356, 42, 21);
+    ctx.roundRect(cx - boxW * 0.5, cy - 21, boxW, 42, 21);
     ctx.fill();
     ctx.stroke();
 
     ctx.fillStyle = ART_PALETTE.xuanPaper;
-    ctx.font = '600 18px "Songti SC", "STSong", serif';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText('「似有庞然大物，潜于渊底。」', cx, cy);
+    ctx.fillText(text, cx, cy);
     ctx.restore();
   }
 
@@ -759,26 +976,81 @@ export class CanvasRenderer {
       ctx.arc(px, py, 2.3, 0, Math.PI * 2);
       ctx.fill();
     }
+    ctx.restore();
+    void water;
+  }
 
-    // 国风墨青描金牌匾（零 Emoji）
-    ctx.fillStyle = 'rgba(16, 43, 50, 0.86)';
+  /**
+   * 灵泉鱼窝文字牌匾（置顶于场景主体与天气之上）：
+   * 与竹筏/渔翁/灯笼/鱼竿/浮标/顶部状态栏智能边界避让，靠左右岸自动换位绝不截断。
+   */
+  drawHotspotLabel(ctx, t) {
+    if (this.sim.phase === 'FIGHT' || this.sim.phase === 'RESULT') return;
+    const hs = this.sim.hotspot;
+    if (!hs) return;
+    const camX = this.sim.cameraX;
+    const hsScreenX = hs.x - camX;
+    // 鱼窝在视口外时交由 drawPanoramaBar 的左右指引箭提示
+    if (hsScreenX < 28 || hsScreenX > STAGE_W - 28) return;
+
+    const pillW = 122;
+    const pillH = 26;
+    // 靠岸自动夹紧，避开左右侧边缘与右侧悬浮工具栏 (x > STAGE_W - 96)
+    const minX = pillW * 0.5 + 18;
+    const maxX = STAGE_W - pillW * 0.5 - 88;
+    let lx = Math.max(minX, Math.min(maxX, hsScreenX));
+    let ly = WATER_SURFACE_Y - 38;
+
+    // 避让竹筏、渔翁、灯笼、鱼竿与浮标
+    const boatScreenX = this.sim.boatX - camX;
+    const rodTipScreenX = (this.rodTipWorldX ?? this.sim.boatX + this.sim.boatDir * 140) - camX;
+    const occMinX = Math.min(boatScreenX - 148, rodTipScreenX - 30);
+    const occMaxX = Math.max(boatScreenX + 148, rodTipScreenX + 30);
+
+    const overlapsBoat = lx + pillW * 0.5 + 10 > occMinX && lx - pillW * 0.5 - 10 < occMaxX;
+    if (overlapsBoat) {
+      // 优先在水面上方越过渔翁、灯笼与弯竿，并避开左上角位置条/新手目标区 (x < 465, y < 275)
+      ly = Math.max(198, WATER_SURFACE_Y - 118);
+      if (lx - pillW * 0.5 < 460) {
+        lx = Math.min(maxX, Math.max(lx, 505));
+      }
+      const dropScreenX = (this.sim.phase === 'IDLE' ? this.sim.getCastDropX() : this.sim.hookX) - camX;
+      if (Math.abs(lx - dropScreenX) < 62) {
+        const shiftDir = lx < 520 ? 1 : -1;
+        lx = Math.max(minX, Math.min(maxX, lx + shiftDir * 64));
+      }
+    }
+
+    ctx.save();
+    // 淡金细引线连向水下灵泉中心，视觉归属一目了然
+    if (ly < WATER_SURFACE_Y - 52) {
+      ctx.strokeStyle = 'rgba(201, 164, 92, 0.52)';
+      ctx.lineWidth = 1.2;
+      ctx.setLineDash([4, 4]);
+      ctx.beginPath();
+      ctx.moveTo(lx, ly + pillH * 0.5 + 2);
+      ctx.lineTo(hsScreenX, WATER_SURFACE_Y - 4);
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
+
+    const pulse = 0.85 + 0.15 * Math.sin(t * 3.0);
+    ctx.fillStyle = 'rgba(16, 43, 50, 0.90)';
     ctx.beginPath();
-    ctx.roundRect(hs.x - 58, WATER_SURFACE_Y - 35, 116, 25, 12);
+    ctx.roundRect(lx - pillW * 0.5, ly - pillH * 0.5, pillW, pillH, 13);
     ctx.fill();
-    ctx.strokeStyle = 'rgba(201, 164, 92, 0.78)';
-    ctx.lineWidth = 1.3;
+    ctx.strokeStyle = `rgba(201, 164, 92, ${0.85 * pulse})`;
+    ctx.lineWidth = 1.4;
     ctx.stroke();
 
-    // 菱形小星徽
-    this.drawDiamondStar(ctx, hs.x - 40, WATER_SURFACE_Y - 22.5, 5, ART_PALETTE.bronzeGold);
+    this.drawDiamondStar(ctx, lx - pillW * 0.5 + 18, ly, 5, ART_PALETTE.bronzeGold);
 
     ctx.fillStyle = ART_PALETTE.xuanPaper;
     ctx.font = '700 14px "Songti SC", "PingFang SC", serif';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText('灵泉鱼窝', hs.x + 6, WATER_SURFACE_Y - 22);
+    ctx.fillText('灵泉鱼窝', lx + 7, ly + 0.5);
     ctx.restore();
-    void water;
   }
 
   drawDiamondStar(ctx, cx, cy, r, color) {
@@ -1091,42 +1363,33 @@ export class CanvasRenderer {
         const drawH = drawW * (natH / natW);
 
         if (isUndiscoveredMystery) {
+          // 剪影墨青随水深自然过渡（浅/中/深三阶缓存），使用整尾连续轮廓绘制彻底消除分片竖缝，且不泄露未解锁形态
           const silTint =
-            variant === 'dragon'
-              ? '#2a1214'
-              : variant === 'moon'
-                ? '#10243b'
-                : variant === 'ink'
-                  ? '#090e11'
-                  : isSecret
-                    ? '#18142b'
-                    : '#0b222a';
+            depthRatio < 0.34 ? '#19454f' : depthRatio < 0.68 ? '#0f2f38' : '#071b23';
           const silCanvas = getFishSilhouetteCanvas(sp.id, silTint);
           if (silCanvas) {
             ctx.save();
-            ctx.globalAlpha = Math.max(0.68, 0.88 - depthRatio * 0.18);
-            this.drawAnimatedFishSprite(ctx, silCanvas, drawW, drawH, sw.tailPhase, { depthDim: 0 });
+            ctx.globalAlpha = Math.max(0.7, 0.9 - depthRatio * 0.16);
+            // 轻微整尾优雅游动倾角（零分片、零竖缝）
+            const gentlePitch = perfProfile.reducedMotion ? 0 : Math.sin(sw.tailPhase * 0.65) * 0.032;
+            ctx.rotate(gentlePitch);
+            ctx.drawImage(silCanvas, -drawW * 0.5, -drawH * 0.5, drawW, drawH);
 
-            // 未发现鱼种/异变：偶发一闪而过的异彩鳞光，制造悬念
+            // 未发现鱼种/异变：偶发一闪而过的鳞片反光，保留探索悬念
             const glint = Math.sin(t * 2.5 + (sw.glintSeed || 0));
-            if (glint > (isVar ? 0.52 : 0.78)) {
-              const ga = (glint - (isVar ? 0.52 : 0.78)) / (isVar ? 0.48 : 0.22);
+            if (glint > (isVar ? 0.55 : 0.78)) {
+              const ga = (glint - (isVar ? 0.55 : 0.78)) / (isVar ? 0.45 : 0.22);
               this.drawDiamondStar(
                 ctx,
                 drawW * 0.08,
                 -drawH * 0.08,
-                (isVar ? 6.4 : 5.5) * ga,
-                isVar ? varMeta.auraAccent : isSecret ? '#C8DDE5' : ART_PALETTE.bronzeGold
+                (isVar ? 6.2 : 5.5) * ga,
+                isSecret ? '#C8DDE5' : ART_PALETTE.bronzeGold
               );
             }
-            if (isBoss || isSecret || variant === 'dragon' || variant === 'moon') {
+            if (isBoss || isSecret) {
               const eyeAlpha = 0.58 + 0.4 * Math.sin(t * 3.6 + (sw.glintSeed || 0));
-              ctx.fillStyle =
-                variant === 'moon'
-                  ? `rgba(196, 232, 255, ${eyeAlpha})`
-                  : isSecret
-                    ? `rgba(216, 188, 255, ${eyeAlpha})`
-                    : `rgba(245, 206, 118, ${eyeAlpha})`;
+              ctx.fillStyle = isSecret ? `rgba(216, 188, 255, ${eyeAlpha})` : `rgba(245, 206, 118, ${eyeAlpha})`;
               ctx.beginPath();
               ctx.arc(drawW * 0.31, -drawH * 0.06, 2.8, 0, Math.PI * 2);
               ctx.fill();
@@ -1135,6 +1398,7 @@ export class CanvasRenderer {
           } else {
             this.drawAnimatedFishSprite(ctx, img, drawW, drawH, sw.tailPhase, {
               depthDim: depthRatio * 0.36,
+              tailAnchor: meta.tailAnchor,
             });
           }
         } else {
@@ -1145,8 +1409,21 @@ export class CanvasRenderer {
               subtle: false,
             });
           }
+          // 芦花幽泽星夜：为暗色鱼体提供克制的月华微背光，确保玄鲶等深色鱼与冷蓝水底清晰可辨
+          if (water.id === 'luhua' && this.sim.weather?.id === 'night' && !perfProfile.lowPower) {
+            const lift = LUHUA_WEATHER_GRADES.night.fishVisibilityLift || 0.16;
+            const backHalo = ctx.createRadialGradient(0, 0, drawW * 0.08, 0, 0, drawW * 0.62);
+            backHalo.addColorStop(0, `rgba(176, 216, 248, ${lift})`);
+            backHalo.addColorStop(1, 'rgba(176, 216, 248, 0)');
+            ctx.fillStyle = backHalo;
+            ctx.beginPath();
+            ctx.ellipse(0, 0, drawW * 0.62, drawH * 0.56, 0, 0, Math.PI * 2);
+            ctx.fill();
+          }
           this.drawAnimatedFishSprite(ctx, img, drawW, drawH, sw.tailPhase, {
-            depthDim: isActiveFight ? 0 : depthRatio * 0.34,
+            depthDim: isActiveFight ? 0 : depthRatio * (water.id === 'luhua' && this.sim.weather?.id === 'night' ? 0.18 : 0.34),
+            tailAnchor: meta.tailAnchor,
+            swimStyle: meta.swimStyle || 'normal',
             intentTint:
               isActiveFight && (this.sim.fishIntent === 'SURGE' || this.sim.fishIntent === 'TELEGRAPH')
                 ? this.sim.fishIntent
@@ -1171,15 +1448,16 @@ export class CanvasRenderer {
     }
   }
 
-  drawAnimatedFishSprite(ctx, img, drawW, drawH, tailPhase, { depthDim = 0, intentTint = null } = {}) {
+  drawAnimatedFishSprite(
+    ctx,
+    img,
+    drawW,
+    drawH,
+    tailPhase,
+    { depthDim = 0, intentTint = null, tailAnchor = 0.24, swimStyle = 'normal' } = {}
+  ) {
     const srcW = img.naturalWidth || img.width;
     const srcH = img.naturalHeight || img.height;
-    const slices = perfProfile.lowPower ? 6 : 10;
-    const sw = srcW / slices;
-    const sh = srcH;
-    const dw = drawW / slices;
-    const xStart = -drawW * 0.5;
-    const yStart = -drawH * 0.5;
 
     ctx.save();
     if (perfProfile.enableGlowBlur) {
@@ -1196,20 +1474,39 @@ export class CanvasRenderer {
       ctx.globalAlpha = Math.max(0.76, 1 - depthDim * 0.42);
     }
 
+    if (perfProfile.reducedMotion) {
+      ctx.drawImage(img, -drawW * 0.5, -drawH * 0.5, drawW, drawH);
+      ctx.restore();
+      return;
+    }
+
+    // 使用 12 切片 + 充分像素重叠（1.8px），支持霜月河鳗中段连续波 & 百年玄鲶头重尾缓
+    const slices = perfProfile.lowPower ? 7 : 12;
+    const sw = srcW / slices;
+    const sh = srcH;
+    const xStart = -drawW * 0.5;
+    const yStart = -drawH * 0.5;
+
+    const flexSpan =
+      swimStyle === 'eel'
+        ? 0.86
+        : swimStyle === 'heavy'
+          ? 0.54
+          : Math.max(0.55, Math.min(0.88, 0.48 + tailAnchor * 1.15));
+    const waveFreq = swimStyle === 'eel' ? 5.2 : swimStyle === 'heavy' ? 2.4 : 3.2;
+    const waveAmp = swimStyle === 'eel' ? 0.085 : swimStyle === 'heavy' ? 0.095 : 0.135;
+    const phaseVal = swimStyle === 'heavy' ? tailPhase * 0.72 : tailPhase;
+
     for (let i = 0; i < slices; i++) {
-      const tailFactor = 1 - i / (slices - 1);
-      const waveY = Math.sin(tailPhase - tailFactor * 3.4) * (tailFactor * tailFactor) * drawH * 0.14;
-      ctx.drawImage(
-        img,
-        i * sw,
-        0,
-        sw + 0.8,
-        sh,
-        xStart + i * dw,
-        yStart + waveY,
-        dw + 0.6,
-        drawH
-      );
+      const u = (i + 0.5) / slices; // 0 = 尾尖, 1 = 鱼头
+      const rawFlex = Math.max(0, 1 - u / flexSpan);
+      const tailFactor = swimStyle === 'eel' ? Math.pow(rawFlex, 1.35) : rawFlex * rawFlex;
+      const waveY = Math.sin(phaseVal - rawFlex * waveFreq) * tailFactor * drawH * waveAmp;
+      const sx = Math.max(0, i * sw - (i > 0 ? 0.9 : 0));
+      const sWidth = Math.min(srcW - sx, sw + (i > 0 ? 1.8 : 0.9));
+      const dx = xStart + (sx / srcW) * drawW;
+      const dWidth = (sWidth / srcW) * drawW;
+      ctx.drawImage(img, sx, 0, sWidth, sh, dx, yStart + waveY, dWidth, drawH);
     }
     ctx.restore();
   }
@@ -1443,16 +1740,43 @@ export class CanvasRenderer {
     ctx.arc(hsX, by + barH / 2, 4.5, 0, Math.PI * 2);
     ctx.fill();
 
+    // 若芦花星夜存在萤火聚灵事件，在位置条上标注萤绿圆点
+    const ff = this.sim.fireflyEvent;
+    if (ff && water.id === 'luhua') {
+      const ffBarX = bx + (ff.x / WORLD_W) * barW;
+      ctx.fillStyle = '#d8ff96';
+      ctx.beginPath();
+      ctx.arc(ffBarX, by + barH / 2, 4.5, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
     const bPos = bx + (this.sim.boatX / WORLD_W) * barW;
     ctx.fillStyle = ART_PALETTE.xuanPaper;
     ctx.beginPath();
     ctx.arc(bPos, by + barH / 2, 3.8, 0, Math.PI * 2);
     ctx.fill();
 
+    // 优先在视口外指引流萤，其次指引普通灵泉鱼窝
+    const ffScreenX = ff && water.id === 'luhua' ? ff.x - this.sim.cameraX : null;
     const hsScreenX = this.sim.hotspot.x - this.sim.cameraX;
-    if (this.sim.phase === 'IDLE' && (hsScreenX < 30 || hsScreenX > STAGE_W - 30)) {
+    if (this.sim.phase === 'IDLE' && ffScreenX !== null && (ffScreenX < 30 || ffScreenX > STAGE_W - 30)) {
+      const goRight = ffScreenX > STAGE_W - 30;
+      const ax = goRight ? STAGE_W - 166 : 92;
+      const ay = WATER_SURFACE_Y - 22;
+      ctx.fillStyle = 'rgba(16, 43, 50, 0.88)';
+      ctx.strokeStyle = 'rgba(216, 255, 150, 0.82)';
+      ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      ctx.roundRect(ax - 70, ay - 15, 140, 30, 15);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = '#ecffc2';
+      ctx.font = '700 15px "Songti SC", "PingFang SC", serif';
+      ctx.textAlign = 'center';
+      ctx.fillText(goRight ? '流萤在右侧 ›' : '‹ 流萤在左侧', ax, ay + 5);
+    } else if (this.sim.phase === 'IDLE' && (hsScreenX < 30 || hsScreenX > STAGE_W - 30)) {
       const goRight = hsScreenX > STAGE_W - 30;
-      const ax = goRight ? STAGE_W - 92 : 92;
+      const ax = goRight ? STAGE_W - 166 : 92;
       const ay = WATER_SURFACE_Y - 22;
       ctx.fillStyle = 'rgba(16, 43, 50, 0.86)';
       ctx.strokeStyle = 'rgba(201, 164, 92, 0.78)';
@@ -1471,15 +1795,28 @@ export class CanvasRenderer {
     void water;
   }
 
-  drawWeatherEffects(ctx, t) {
+  drawWeatherEffects(ctx, water, t) {
     const w = this.sim.weather;
-    if (!w || w.id === 'sunny') return;
+    if (!w) return;
 
     ctx.save();
-    if (w.tint) {
+    if (water.id === 'luhua') {
+      // V5 芦花幽泽独立秋日四天气与昼夜调色（晴昼暖金 / 烟雨低饱和 / 暮霞古铜 / 星夜冷蓝）
+      const grade = LUHUA_WEATHER_GRADES[w.id] || LUHUA_WEATHER_GRADES.sunny;
+      if (grade.skyTint) {
+        ctx.fillStyle = grade.skyTint;
+        ctx.fillRect(0, 0, STAGE_W, WATER_SURFACE_Y + 4);
+      }
+      if (grade.waterTint) {
+        ctx.fillStyle = grade.waterTint;
+        ctx.fillRect(0, WATER_SURFACE_Y + 4, STAGE_W, WATER_BOTTOM_Y - WATER_SURFACE_Y + 140);
+      }
+    } else if (w.id === 'sunny') {
+      ctx.restore();
+      return;
+    } else if (w.tint) {
       ctx.fillStyle = w.tint;
       ctx.fillRect(0, 0, STAGE_W, WATER_SURFACE_Y + 4);
-      // 夜晚仅柔和调色，不压暗下方水深提示与操作信息
       ctx.globalAlpha = 0.36;
       ctx.fillRect(0, WATER_SURFACE_Y + 4, STAGE_W, WATER_BOTTOM_Y - WATER_SURFACE_Y);
       ctx.globalAlpha = 1;
@@ -1949,8 +2286,8 @@ export class CanvasRenderer {
       ctx.fillText(
         res.storedInBackpack
           ? isVar
-            ? '已受保护存入鱼护 · 可收入青溪别院观赏'
-            : '已收入随身鱼护 · 轻点抛竿即刻再钓'
+            ? '已受保护存入鱼护 · 请于下方选择收入别院、再抛或收起'
+            : '已收入随身鱼护 · 请于下方选择操作'
           : `鱼护已满 · 就地放归换得 ${res.autoSoldGold} 文`,
         cx,
         y + 396
