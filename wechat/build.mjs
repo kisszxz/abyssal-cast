@@ -8,7 +8,7 @@ function config(file) {
 }
 const project=config('project.config.json');
 // Only regenerate owned outputs. Keep local DevTools settings and private config.
-for(const dir of ['src','assets']) fs.rmSync(out+dir,{recursive:true,force:true});
+for(const dir of ['src','assets','shops','garden']) fs.rmSync(out+dir,{recursive:true,force:true});
 function write(name,data){
   fs.mkdirSync(path.dirname(out+name),{recursive:true});
   fs.writeFileSync(out+name,data);
@@ -46,7 +46,16 @@ for(const key of assets){
 }
 write('game.js',fs.readFileSync('wechat/game.js'));
 write('paint.js',fs.readFileSync('wechat/paint.js'));
-write('game.json',JSON.stringify({deviceOrientation:'portrait'}));
+const packs = {
+  shops:['tea','tackle','boat'].map(id=>'scenes/shops/'+id),
+  garden:['pond-lv1','pond-lv2','pond-lamp','pond-lotus','river-grass'].map(id=>'pond/'+id)
+};
+const subpackages=Object.entries(packs).map(([name,keys])=>{
+  write(name+'/game.js','// Artwork only.\n');
+  for(const key of keys) write(name+'/'+path.basename(key)+'.webp',fs.readFileSync('assets/'+key+'.webp'));
+  return {name,root:name+'/'};
+});
+write('game.json',JSON.stringify({deviceOrientation:'portrait',subpackages}));
 write('project.config.json',JSON.stringify({
   projectname:'jade-abyss', ...project, compileType:'game',
   appid:process.env.WX_APPID || project.appid || 'touristappid',
