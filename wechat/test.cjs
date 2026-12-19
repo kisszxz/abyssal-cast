@@ -165,7 +165,7 @@ function restart(){
 const owner=restart();
 assert.deepEqual(requested,[]);
 tap(360,1172); tap(140,280); tap(590,186); tap(575,305);
-assert.deepEqual(requested,['shops','garden']);
+assert.deepEqual(requested,['qingMusic','shops','garden']);
 const pond=owner.state.pond;
 const stock=(id,variant='normal')=>{
   const fish=owner.addCatch(getFishById(id),2,5,variant).catchItem;
@@ -221,8 +221,108 @@ try {
   tap(562,500);
   assert.equal(offline.state.baits.wheat_bait,before+5);
   tap(590,186);tap(140,280);tap(590,186);tap(573,305);
-  assert.equal(attempts,3);
+  assert.equal(attempts,4);
   tap(560,88);tap(140,390);
   assert.equal(offline.getPondCapacity(),10);
 } finally { console.warn=warn; }
 console.log('OK: subpackage failure, fallback shop and retry');
+
+// V0.5 first visit, including a V0.4-style save without the new chapter.
+const played=[];
+wx.createInnerAudioContext=()=>({
+  play(){played.push(this.src);this.active=true;},stop(){this.active=false;},
+  pause(){this.active=false;},destroy(){this.active=false;}
+});
+wx.loadSubpackage=({name,success})=>{
+  assert.ok(packages.some(pack=>pack.name===name),name);
+  success();
+};
+delete saves[slot];
+const captain=restart(), trip=require('./dist/game.js').sim;
+tap(360,1172);tap(618,64);tap(525,720);
+assert.equal(captain.state.currentWaterId,'qingxi');
+assert.equal(captain.state.boatLevel,0);
+captain.state.gold=3800;
+tap(360,655);tap(470,690);tap(590,186);
+assert.equal(captain.state.boatLevel,1);
+tap(617,70);tap(528,722);tick();
+assert.equal(captain.state.currentWaterId,'luhua');
+assert.equal(captain.getMaxReachableDepth(),36);
+assert.ok(trip.swimmers.every(f=>f.species.waterId==='luhua'));
+assert.deepEqual(captain.getUnlockedWaterIds(),['qingxi','luhua']);
+assert.ok(played.includes('reedMusic/theme.wav'));
+const {WEATHERS}=require('./dist/src/config/weather');
+trip.weather=WEATHERS.find(w=>w.id==='night');
+assert.ok(trip.maybeSpawnFireflyCandidate({force:true}));
+trip.fireflyEvent.x=trip.boatX;
+tick(60);
+const charge=trip.fireflyEvent.charge;
+events.Hide();tick(80);assert.equal(trip.fireflyEvent.charge,charge);
+events.Show();tick(1);
+trip.boatX-=60;tick();assert.equal(trip.fireflyEvent.charge,0);
+trip.boatX+=60;tick(155);assert.equal(trip.fireflyEvent.state,'ACTIVE');
+trip.boatX-=145;
+assert.ok(trip.isDropInFirefly());
+tap();tick(24);
+assert.equal(trip.inFireflyCast,true);
+assert.equal(trip.fireflyEvent,null);
+assert.ok(played.includes('splash.wav'));
+trip.swimmers=[];
+trip.hookDepth=13;tick();
+assert.equal(trip.weedTangled,true);
+tap();tick();assert.equal(trip.phase,'HOVERING');assert.equal(trip.weedTangled,false);
+const oldX=trip.hookX;
+touch('Start',350,514);touch('Move',309,515);touch('End');
+assert.equal(trip.hookX,oldX-41);
+trip.hookDepth=25;tick();
+assert.ok(trip.leviathanPass?.isLuhuaLegend);
+assert.equal(trip.canTriggerLuhuaLegendOmen(),false);
+assert.equal(captain.state.codex.ancient_shadow_catfish,undefined);
+const other=getFishByWater('luhua');
+assert.equal(other.length,7);
+for(const sp of other)assert.ok(fs.existsSync(__dirname+'/dist/marshFish/'+sp.id+'.webp'));
+trip.activeSwimmer=trip.swimmers[0]=trip.makeSwimmer(other[1],true,'normal');
+trip.startFight();trip.completeCatch();tick(22);
+assert.equal(trip.lastResult.waterName,'芦花幽泽');
+assert.equal(trip.lastResult.catchItem.caughtWaterId,'luhua');
+tap(360,957);tick();assert.equal(captain.state.pond.fishes.length,1);
+tap(617,1161);tap(615,70);tap(207,875);tick();
+assert.equal(captain.state.currentWaterId,'qingxi');
+assert.equal(trip.leviathanPass,null);
+assert.ok(trip.swimmers.every(f=>f.species.waterId==='qingxi'));
+tap(612,1160);tap(576,307);
+const fishIds=[...getFishByWater('qingxi'),...other].filter(f=>f!==other[1]);
+for(const f of fishIds){
+  const c=captain.addCatch(f,f.minWeight,3).catchItem;
+  if(captain.checkPondUpgradeStatus().canUpgrade) {
+    tap(560,88);tap(355,1046);tap(470,690);
+  }
+  assert.ok(captain.moveFishToPond(c.instanceId).ok);
+}
+assert.equal(captain.getPondCapacity(),20);
+assert.equal(captain.state.pond.fishes.length,14);
+const checked=restart();
+assert.equal(checked.getPondCapacity(),20);
+assert.equal(checked.state.pond.fishes.length,14);
+console.log('OK: atlas unlock, night charge, pause, cast, weeds, legend, return, 14 fish and 20 pond slots');
+
+const callbacks={}, tracks=[];
+const mixer=require('./dist/sound.js')({
+  loadSubpackage({name,success}){callbacks[name]=success;},
+  getStorageSync(){},setStorageSync(){},
+  createInnerAudioContext(){
+    const v=wx.createInnerAudioContext();
+    tracks.push(v);return v;
+  }
+});
+mixer.scene('qingxi',true);
+mixer.scene('luhua',true);
+callbacks.qingMusic();assert.equal(tracks.length,0);
+callbacks.reedMusic();assert.equal(tracks[0].src,'reedMusic/theme.wav');
+const normalVolume=tracks[0].volume;
+mixer.duck(true);assert.ok(tracks[0].volume<normalVolume);
+mixer.scene('luhua',false);assert.equal(tracks[0].active,false);
+mixer.scene('luhua',true);assert.equal(tracks[0].active,true);
+mixer.set('music',0);assert.equal(tracks[0].active,false);
+mixer.set('effects',0);mixer.playBite();assert.equal(tracks.length,1);
+console.log('OK: stale music callbacks, ducking, mute and resume');

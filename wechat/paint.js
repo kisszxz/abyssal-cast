@@ -112,7 +112,7 @@ module.exports = function painter(ctx, text, plate) {
     ctx.fillStyle=g; ctx.fillRect(74,300,572,580);
     ctx.strokeStyle='#ba9453'; ctx.lineWidth=2; ctx.strokeRect(95,330,530,511);
     const ink='#253e39';
-    text('山 海 鱼 谱    ·    青 溪 古 渡',344,388,24,'#86643a');
+    text('山 海 鱼 谱    ·    '+(r.waterName || (r.species?.waterId==='luhua'?'芦 花 幽 泽':'青 溪 古 渡')),344,388,24,'#86643a');
     if(item) {
       const seal=r.isNewVariant?'异珍':r.isNewSpecies?'初获':r.isRecordBreak?'破纪':'渔获';
       ctx.save();ctx.translate(559,422);ctx.rotate(.09);
