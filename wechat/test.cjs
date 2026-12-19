@@ -288,7 +288,7 @@ trip.activeSwimmer=trip.swimmers[0]=trip.makeSwimmer(other[1],true,'normal');
 trip.startFight();trip.completeCatch();tick(22);
 assert.equal(trip.lastResult.waterName,'芦花幽泽');
 assert.equal(trip.lastResult.catchItem.caughtWaterId,'luhua');
-tap(360,957);tick();assert.equal(captain.state.pond.fishes.length,1);
+tap(225,752);tick();assert.equal(captain.state.pond.fishes.length,1);
 tap(617,1161);tap(615,70);tap(207,875);tick();
 assert.equal(captain.state.currentWaterId,'qingxi');
 assert.equal(trip.leviathanPass,null);
@@ -492,3 +492,44 @@ const savedBox=restart().state;
 assert.ok(savedBox.storage[0].protected && savedBox.storageLevel===1);
 assert.equal(savedBox.backpack.length+savedBox.pond.fishes.length,0);
 console.log('OK: shop art, ledger switches, tea sales, protected fish, storage upgrade, capacity, rollback and 3-way transfers');
+
+// Drive the shared catch settlement rather than mocking its record and quick-mode flags.
+delete saves[slot];
+const album=restart(), castSim=require('./dist/game.js').sim;
+tap(360,1060);
+function land(id,weight,variant='normal'){
+  labels.length=0;
+  Object.assign(castSim,{phase:'FIGHT',fightFish:getFishById(id),fightVariant:variant,fightWeight:weight,fightStartDepth:9});
+  castSim.completeCatch();tick();
+  return castSim.lastResult;
+}
+const firstCard=land('mandarin_fish',4.45);
+assert.ok(labels.includes('山海博物志 · 灵品 · 青溪古渡'));
+assert.ok(labels.includes('估价 78 文') && labels.includes('青溪古渡鱼谱 1/7'));
+assert.ok(labels.includes('初') && labels.includes('获'));
+tap(240,832);tick(90);
+assert.equal(album.state.quickResultMode,true);
+assert.equal(castSim.phase,'RESULT');
+tap(206,754);assert.equal(album.state.pond.fishes[0].instanceId,firstCard.catchItem.instanceId);
+assert.equal(castSim.phase,'IDLE');
+land('mandarin_fish',3.8);tick(40);assert.equal(castSim.phase,'RESULT');
+tick(50);assert.equal(castSim.phase,'IDLE');
+land('mandarin_fish',4.9);tick(90);
+assert.ok(labels.includes('破') && labels.includes('纪'));
+assert.equal(castSim.phase,'RESULT');
+tap(564,753);assert.equal(castSim.phase,'IDLE');
+for(const [id,weight,variant] of [['qingxi_carp',3,'normal'],['qingxi_carp',2,'moon'],['crimson_koi',4,'normal'],['crimson_koi',3,'normal']]){
+  land(id,weight,variant);tick(90);
+  assert.equal(castSim.phase,'RESULT');
+  if(variant==='moon')assert.ok(labels.includes('已收入随身鱼护 · 已保护'));
+  if(id==='qingxi_carp')tap(200,754);else tap(560,755);
+}
+assert.equal(album.state.pond.fishes.length,3);
+land('silver_minnow',.35);tick(90);
+assert.ok(labels.includes('别院已满 (3/3)'));
+const inCreel=album.state.backpack.length;
+tap(202,755);assert.equal(album.state.backpack.length,inCreel);
+assert.equal(castSim.phase,'RESULT');
+tap(430,750);assert.equal(castSim.phase,'SINKING');
+assert.equal(restart().state.quickResultMode,true);
+console.log('OK: specimen card, quick repeats, manual close, records, variants, full pond, recast and saved setting');

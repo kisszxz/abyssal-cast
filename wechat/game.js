@@ -93,7 +93,10 @@ const tip = str => { message = str; until = elapsed + 2; };
 sim.onToast = str=>{
   if (!str.includes('流萤下') && !str.includes('萤火聚灵')) tip(str);
 };
-sim.onResult = () => { sim.resultAutoDismiss = false; save(); };
+sim.onResult = r => {
+  if(!r?.catchItem)sim.resultAutoDismiss=false;
+  save();
+};
 // Keep shopping, moving fish and buying upgrades available even when artwork is offline.
 const packs=require('./artPacks.js');
 const marsh=require('./marsh.js')(ctx,art,paint,sim,fishArt,text);
@@ -336,11 +339,11 @@ function town() {
   open();
 }
 function ask(label,run) { confirm = {label,run}; }
-function text(str,x,y,size=30,color=paper,max=670) {
+function text(str,x,y,size=30,color=paper,max=670,bold=false) {
   ctx.fillStyle = color;
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.font = size+'px "Noto Serif CJK SC", serif';
+  ctx.font = (bold?'bold ':'')+size+'px "Noto Serif CJK SC", serif';
   ctx.fillText(str,x,y,max);
 }
 function box(x,y,w,h,color) {
@@ -428,7 +431,7 @@ function cover() {
   text('一 叶 轻 舟   ·   一 竿 山 海',360,titleY+94,26,art.dawn?ink:gold);
   action(state.currentWaterId==='luhua'?'再 赴 芦 泽':'泛 舟 青 溪',182,1010,356,96,depart,true);
   text('入  镇',360,1172,32,gold);
-  text('v0.5.4',360,1244,20,'#97b4a8');
+  text('v0.5.5',360,1244,20,'#97b4a8');
   for(const a of [212,430]) box(a,1172,78,1,'#ac905e');
   buttons.push({x:244,y:1128,w:232,h:90,run:town});
 }
@@ -753,6 +756,8 @@ function riverDock(reeds,cam){
   const hint=guide||(!state.totalCaught||inView?'按住江面左右滑动移舟 · 点底轮抛竿':spot<0?'← 向左移舟寻找鱼窝':'向右移舟寻找鱼窝 →');
   plate(175,355,370,34,'rgba(6,39,41,.56)','transparent',17);
   text(hint,360,372,20,'#eee7cb',355);
+}
+function dockControls(){
   const choices=BAITS.filter(b=>state.baits[b.id]>0);
   const list=choices.length>4?[selectedBait()]:choices;
   if(!list.length) action('鱼饵用尽 · 回镇补给',202,990,316,60,town);
@@ -789,6 +794,30 @@ function riverDock(reeds,cam){
   ctx.save();ctx.translate(360,1130);ctx.scale(.87,.87);paint.reel(0,0,'抛竿入水');ctx.restore();
   buttons.push({x:250,y:1058,w:220,h:177,run:cast});
 }
+function catchResult(r) {
+  paint.specimen(r,sim.resultElapsed,fishArt);
+  const count=state.pond.fishes.length, cap=sm.getPondCapacity();
+  const canPlace=r.storedInBackpack && count<cap;
+  const label=!r.storedInBackpack?'已自动出售':(canPlace?'收入别院':'别院已满')+' ('+count+'/'+cap+')';
+  action(label,105,721,239,68,canPlace?()=>{
+    if(putInPond(r.catchItem.instanceId))sim.dismissResult();
+    else sim.resultAutoDismiss=false;
+  }:null,canPlace);
+  action('再抛一竿',359,721,143,68,cast);
+  action('收起',518,721,98,68,()=>sim.dismissResult());
+  plate(144,805,432,49,'rgba(6,34,39,.87)','#93845f',24);
+  plate(165,817,25,25,state.quickResultMode?'#237a67':'#f6f2e7','#d7cba9',6);
+  if(state.quickResultMode){
+    ctx.beginPath();ctx.moveTo(170,829);ctx.lineTo(176,835);ctx.lineTo(186,823);
+    ctx.strokeStyle=paper;ctx.lineWidth=3;ctx.stroke();
+  }
+  text('快速模式（仅普通重复鱼自动收起）',375,830,21,paper,354);
+  buttons.push({x:143,y:797,w:434,h:72,run:()=>{
+    sm.setQuickResultMode(!state.quickResultMode);
+    // Never close a card the player is interacting with.
+    sim.resultAutoDismiss=false;
+  }});
+}
 function river() {
   const water=sm.getCurrentWater(), reeds=water.id==='luhua';
   const toY=d=>depthToY(d,water.maxDepth);
@@ -810,7 +839,7 @@ function river() {
     ctx.strokeStyle='rgba(255,255,255,.56)'; ctx.lineWidth=1.5; ctx.stroke();
   }
   if (!reeds && sim.weather.tint) box(0,viewTop,720,1004-viewTop,sim.weather.tint);
-  if(p!=='RESULT') depthGuide(water,toY);
+  depthGuide(water,toY);
   ctx.save();
   for(let i=0;i<4;i++){
     ctx.beginPath();
@@ -888,18 +917,24 @@ function river() {
   paint.fade(893,1005,'rgba(6,32,35,0)',deep);
   paint.fade(1004,viewBottom,deep,'#051119');
   for(const pop of sim.popups) text(pop.text,Math.max(200,Math.min(520,pop.x-cam)),pop.y,25,pop.color,384);
-  riverHeader(water,p==='IDLE');
-  if (p==='IDLE') {
-    riverDock(reeds,cam);
-  } else if (p==='RESULT') {
-    const r=sim.lastResult, item=r.catchItem;
-    paint.scroll(r,sim.resultElapsed,fishArt,item?nameOf(item):'');
-    text(item?(r.storedInBackpack?'已收入鱼护':'鱼护已满，自动售得 '+r.autoSoldGold+' 文'):'稍歇片刻，再试一竿',360,1045,29,gold);
-    if (r.storedInBackpack) {
-      action('收入别院',239,924,242,78,()=>{
-        if (putInPond(item.instanceId)) sim.dismissResult();
-      },true);
+  const caught=p==='RESULT' && sim.lastResult?.catchItem;
+  riverHeader(water,p==='IDLE'||caught);
+  if (p==='IDLE' || caught) {
+    if(!caught)riverDock(reeds,cam);
+    dockControls();
+    if(caught){
+      // Returning to the field via a dock action must not leave a stale transfer button.
+      for(const button of buttons){
+        const run=button.run;
+        button.run=()=>{sim.dismissResult();run();};
+      }
+      catchResult(sim.lastResult);
     }
+  } else if (p==='RESULT') {
+    const snapped=sim.lastResult.type==='SNAPPED';
+    plate(102,427,516,204,'#f5ebd5','#1c4240',19);
+    text(snapped?'鱼线绷断了':'鱼儿逃走了',360,491,39,ink);
+    text(snapped?'张力过高时松手，让鱼缓一缓':'留意鱼的动向，及时提竿收线',360,568,24,ink);
     action('关闭',36,1108,203,110,()=>sim.dismissResult());
     action('再试一竿',267,1108,417,110,cast,true);
   } else {
@@ -945,7 +980,7 @@ function draw() {
   if (panel) sheet();
   if (!panel && pictures.failed.size && (scene!=='river'||sim.phase==='IDLE')) {
     const first=pictures.failed.keys().next().value;
-    action('0.5.4 · '+pictures.failed.size+' 张未加载 · '+first+' · 点此重试',93,797,534,75,()=>pictures.retry());
+    action('0.5.5 · '+pictures.failed.size+' 张未加载 · '+first+' · 点此重试',93,797,534,75,()=>pictures.retry());
   }
   ctx.restore();
   if (storageError || (message && until>elapsed)) {

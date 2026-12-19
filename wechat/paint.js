@@ -1,3 +1,5 @@
+const {RARITY_META}=require('./src/config/fish.js');
+const {getVariantMeta}=require('./src/config/variants.js');
 // Decorative elements share the 720-wide world space. No physics or hit testing here.
 module.exports = function painter(ctx, text, plate) {
   const brass='#deb979', ivory='#fff0c9';
@@ -104,36 +106,62 @@ module.exports = function painter(ctx, text, plate) {
     }
     circle(670,865-h,6,ivory);
   }
-  function scroll(r,age,drawFish,name) {
-    const item=r.catchItem;
-    const u=1-Math.pow(1-Math.min(1,age/.34),3);
-    const top=586-282*u,bottom=586+282*u;
+  // Use the same 720-unit drawing space as the river and leave the reel visible.
+  function specimen(r,age,drawFish) {
+    const sp=r.species,item=r.catchItem;
+    const tint=r.isVariant?'#78442a':sp.rarity==='secret'?'#604577':r.isRareTier?'#88571d':'#18685e';
     ctx.save();
-    ctx.beginPath();ctx.rect(74,top,572,bottom-top);ctx.clip();
-    const g=ctx.createLinearGradient(74,0,646,0);
-    for(const [at,color] of [[0,'#cbad71'],[.08,'#f2dfb5'],[.5,'#fff6db'],[.92,'#f2dfb5'],[1,'#cbad71']]) g.addColorStop(at,color);
-    ctx.fillStyle=g; ctx.fillRect(74,300,572,580);
-    ctx.strokeStyle='#ba9453'; ctx.lineWidth=2; ctx.strokeRect(95,330,530,511);
-    const ink='#253e39';
-    text('山 海 鱼 谱    ·    '+(r.waterName || (r.species?.waterId==='luhua'?'芦 花 幽 泽':'青 溪 古 渡')),344,388,24,'#86643a');
-    if(item) {
-      const seal=r.isNewVariant?'异珍':r.isNewSpecies?'初获':r.isRecordBreak?'破纪':'渔获';
-      ctx.save();ctx.translate(559,422);ctx.rotate(.09);
-      plate(-24,-42,48,84,'#a23825','#b85b39',4);
-      text(seal[0],0,-17,30,ivory);text(seal[1],0,17,30,ivory);ctx.restore();
-      if(r.isRareTier || r.isVariant) glow(360,531,210,'rgba(255,203,79,.5)');
-      drawFish(item.fishId,item.variant,360,539,350);
-      text(name,360,690,43,ink,465);
-      text(item.weight+' 斤    ·    '+item.stars+' 星    ·    '+item.price+' 文',360,776,28,ink);
-    } else {
-      text(r.type==='SNAPPED'?'鱼线绷断了':'鱼儿逃走了',360,538,44,ink);
-      text('收线时留意张力，适时松手',360,687,28,ink);
+    ctx.translate(0,14*Math.pow(1-Math.min(1,age/.24),3));
+    plate(55,295,612,405,'rgba(4,24,27,.22)','transparent',18);
+    const sheet=ctx.createLinearGradient(0,288,0,692);
+    sheet.addColorStop(0,'#fbf4e5');sheet.addColorStop(1,'#ecdec0');
+    plate(54,288,612,404,sheet,'#12393a',17);
+    plate(64,298,592,384,'transparent','rgba(117,95,56,.28)',12);
+    const header=r.isVariant?'山海异珍 · '+getVariantMeta(item.variant).name:'山海博物志';
+    text(header+' · '+RARITY_META[sp.rarity].label+' · '+r.waterName,360,324,20,tint,506,true);
+    ctx.fillStyle='rgba(89,75,46,.22)';ctx.fillRect(102,342,516,1.5);
+    const wash=ctx.createRadialGradient(360,420,0,360,420,144);
+    wash.addColorStop(0,r.isVariant||r.isRareTier?'rgba(201,148,56,.27)':'rgba(42,125,110,.19)');
+    wash.addColorStop(1,'rgba(42,125,110,0)');
+    ctx.fillStyle=wash;ctx.fillRect(211,345,298,161);
+    drawFish(item.fishId,item.variant,360,417,276,1,age*3);
+    const stamp=r.isNewVariant?'异珍':r.isNewSpecies?'初获':r.isRecordBreak||r.isVariantRecordBreak?'破纪':'';
+    if(stamp) {
+      ctx.save();ctx.translate(589,409);ctx.rotate(.07);
+      plate(-21,-37,42,74,'#a63927','#8d3021',5);
+      ctx.strokeStyle='#edbc8d';ctx.lineWidth=1;ctx.strokeRect(-17,-33,34,66);
+      text(stamp[0],0,-15,24,ivory);text(stamp[1],0,15,24,ivory);
+      ctx.restore();
     }
+    ctx.fillStyle='#112f33';ctx.textBaseline='middle';ctx.textAlign='center';
+    ctx.font='bold 35px "Kaiti SC","STKaiti","Noto Serif CJK SC",serif';
+    ctx.fillText(sp.name,360,501,504);
+    const lore=sp.lore.replace(/^【[^】]+】/,'');
+    const lines=[lore];
+    if(lore.length>28){
+      let split=Math.ceil(lore.length/2);
+      const pause=lore.indexOf('，',split-5);
+      if(pause>=0 && pause<=split+5)split=pause+1;
+      lines.splice(0,1,lore.slice(0,split),lore.slice(split));
+    }
+    lines.slice(0,2).forEach((line,i)=>text(line,360,lines.length>1?536+i*24:540,20,'#3a4238',548));
+    text(item.weight.toFixed(2)+' 斤',249,596,24,'#774714',152,true);
+    for(let i=0;i<3;i++){
+      ctx.beginPath();
+      for(let j=0;j<10;j++){
+        const a=j*Math.PI/5-Math.PI/2,radius=j%2?5:12;
+        const x=360+(i-1)*26+radius*Math.cos(a),y=596+radius*Math.sin(a);
+        if(j)ctx.lineTo(x,y);else ctx.moveTo(x,y);
+      }
+      ctx.closePath();ctx.strokeStyle='#88521c';ctx.lineWidth=1.5;ctx.stroke();
+      if(i<item.stars){ctx.fillStyle='#995f1e';ctx.fill();}
+    }
+    text('估价 '+item.price+' 文',484,596,24,'#774714',156,true);
+    text(r.waterName+'鱼谱 '+r.waterCodexCaught+'/'+r.waterCodexTotal,360,630,19,tint,530,true);
+    const status=r.storedInBackpack?'已收入随身鱼护'+(item.protected?' · 已保护':' · 请于下方选择操作'):
+      '鱼护已满 · 已自动售得 '+r.autoSoldGold+' 文';
+    text(status,360,660,19,'#435249',534);
     ctx.restore();
-    for (const y of [top,bottom]) {
-      plate(48,y-14,624,28,'#724429',brass,5);
-      for(const x of [56,644])plate(x,y-17,20,34,'#bc8948',ivory,3);
-    }
   }
-  return {battle,scroll,fade,circle,glow,ripple,plaque,treasure,rod,reel};
+  return {battle,specimen,fade,circle,glow,ripple,plaque,treasure,rod,reel};
 };
