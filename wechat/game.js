@@ -5,7 +5,7 @@ const { FishingSimulation, depthToY } = require('./src/engine/fishing.js');
 const { getFishById } = require('./src/config/fish.js');
 
 const { getFishByWater } = require('./src/config/fish.js');
-const { BAITS, RODS, BOATS, BACKPACKS } = require('./src/config/items.js');
+const { BAITS, RODS, BOATS, BACKPACKS, STORAGE_BOXES } = require('./src/config/items.js');
 const { getVariantMeta } = require('./src/config/variants.js');
 const {POND_TIERS,POND_DECORATIONS}=require('./src/config/pond.js');
 const {tuning}=require('./src/config/tuning.js');
@@ -140,10 +140,15 @@ function dialogue() {
   });
   action('再聊几句',428,991,230,92,()=>chat(npc),true);
 }
+function startGifts(npc){
+  page=0;
+  conversation={npc,gifting:true};
+  if(state.backpack.some(i=>getFishById(i.fishId).waterId==='luhua')) loadScenery('marshFish');
+}
 function gifts(){
   const npc=conversation.npc;
   text('赠鱼给'+npc.name,199,192,33,gold);
-  action('返回',532,157,132,76,()=>{conversation.gifting=false;});
+  action('返回',532,157,132,76,()=>{if(conversation.line)conversation.gifting=false;else open(panel);});
   inventory(false,npc);
 }
 function offer(item,npc){
@@ -160,21 +165,113 @@ function offer(item,npc){
     conversation={npc,line:result.reply,gain:result.gain};
   });
 }
-function shopHeader(title,key) {
+function shopHeader(key) {
+  const npc=getNpcById(shopkeepers[panel]);
+  const {affinity,current,next}=sm.getNpcAffinityInfo(npc.id);
   ctx.save();
-  ctx.beginPath(); ctx.rect(32,128,656,328); ctx.clip();
-  if(art[key]) ctx.drawImage(art[key],32,128,656,328);
-  else if(art.town) ctx.drawImage(art.town,32,85,656,932);
-  paint.fade(128,232,'rgba(5,30,27,.46)','rgba(5,30,27,0)');
-  paint.fade(298,457,'rgba(16,53,54,0)','#103536');
+  ctx.beginPath();ctx.rect(20,18,680,1250);ctx.clip();
+  const wash=ctx.createLinearGradient(20,0,700,0);
+  for(const [at,c] of [[0,'#d2b786'],[.06,'#f3e3c1'],[.47,'#fff4d9'],[.94,'#f4e6c9'],[1,'#d5be91']]) wash.addColorStop(at,c);
+  box(20,18,680,1250,wash);
+  if(art[key]) ctx.drawImage(art[key],20,18,680,340);
+  else if(art.town) ctx.drawImage(art.town,0,0,art.town.width,art.town.width/2,20,18,680,340);
+  paint.fade(197,359,'rgba(250,235,201,0)','#faebc9');
   ctx.restore();
-  plate(54,156,258,75,'rgba(253,237,196,.92)','#78492a',6);
-  text(title,183,194,39,'#472d20');
-  text('现有 '+state.gold+' 文',156,399,27,gold);
-  if(!conversation) {
-    const npc=getNpcById(shopkeepers[panel]);
-    action('闲聊',476,357,180,80,()=>chat(npc),true);
+  ctx.strokeStyle='#b39059';ctx.lineWidth=2;ctx.strokeRect(29,27,662,1232);
+  plate(60,49,64,235,'rgba(255,243,210,.9)','#ab8951',4);
+  [...npc.shopName].forEach((ch,i)=>text(ch,92,166+(i-(npc.shopName.length-1)/2)*42,38,'#183938'));
+  plate(135,186,36,78,'#a33c28','#8b3224',4);
+  [...npc.name].forEach((ch,i)=>text(ch,153,209+32*i,24,paper));
+  action('回镇',560,46,112,68,()=>open());
+  box(31,291,658,50,'rgba(250,235,201,.78)');
+  const greeting=panel==='boat'?(state.boatLevel?'“乌篷舟已备好，去芦泽听听夜里的水声吧。”':'“芦泽水深，换了乌篷舟，就能过那片芦苇荡了。”'):
+    panel==='bait'?'“新磨的香麦饵，带几份？鲜鱼我也照市价收。”':npc.greeting;
+  text(greeting,360,316,23,'#422e1a',605);
+  const pct=Math.round(current.discount*100);
+  text(npc.name+' · '+current.title+(pct?' · 省'+pct+'%':''),157,365,26,'#19443c',218);
+  text('好感 '+affinity+(next?' / '+next.minAffinity:' · 满'),157,403,22,'#694a31');
+  if(conversation){
+    plate(40,452,640,777,'#153b3a','#b1915a',9);
+    return;
   }
+  action('赠鱼',288,350,156,72,()=>startGifts(npc));
+  action(state.npcChattedThisTrip[npc.id]?'闲聊 · 已叙':'闲聊',460,350,202,72,()=>chat(npc),true);
+  box(54,448,612,2,'#b69960');
+  text({bait:'茶 楼 货 簿',boat:'船 坊 图 样',gear:'渔 具 货 簿'}[panel],156,488,29,'#503719');
+  text(state.gold+' 文',566,488,27,'#804123',178);
+  if(panel==='bait') teaLedger(current.discount);
+  else workshop();
+  for(const [i,name] of ['bait','gear','boat'].entries()){
+    const x=52+208*i,active=name===panel;
+    ledgerButton({bait:'林娘茶楼',gear:'老鲁渔具',boat:'阿木船坊'}[name],x,1150,198,76,()=>open(name),active);
+  }
+}
+function ledgerButton(label,x,y,w,h,run,active=false){
+  plate(x,y,w,h,active?'#165d52':'rgba(255,246,214,.39)',active?'#276858':'#b59a67',12);
+  text(label,x+w/2,y+h/2,25,active?paper:run?'#254942':'#895336',w-16);
+  if(run)buttons.push({x,y,w,h,run});
+}
+function priceButton(price,label,x,y,w,run){
+  const short=price-state.gold;
+  ledgerButton(short>0?'差 '+short+' 文':label,x,y,w,76,short>0?null:run,short<=0);
+}
+function teaLedger(discount){
+  BAITS.slice(page*3,page*3+3).forEach((b,i)=>{
+    const y=523+i*125,n=state.baits[b.id]||0, active=state.currentBaitId===b.id;
+    const price=sm.getNpcPrice('linniang',b.price);
+    paint.circle(73,y+30,12,b.color,'#885e35');
+    text(b.name+' ×'+b.bundle+'份',214,y+29,26,'#263d32',238);
+    text('现有 '+n+' · '+price+' 文',197,y+67,22,'#7b4429',271);
+    text(b.sizeLabel+' · '+b.depthHint,207,y+99,20,'#646244',300);
+    ledgerButton(active?'已选':'换饵',368,y+20,103,76,n&&!active?()=>tip(sm.selectBait(b.id).ok?'已换上'+b.name:'换饵失败'):null);
+    priceButton(price,'买 '+price+' 文',483,y+20,180,()=>tip(sm.buyBait(b.id).msg));
+    box(55,y+120,610,1,'#c7b183');
+  });
+  const items=state.backpack.filter(c=>!c.protected);
+  const sum=items.reduce((total,c)=>total+Math.round(c.price*(1+discount*.75)),0);
+  text('鲜鱼收购 · '+items.length+' 尾可售',215,946,26,'#283e32');
+  text('仅收鱼护中未保护的鱼',215,983,21,'#805337');
+  ledgerButton(items.length?'售得 '+sum+' 文':'暂无可售',410,920,250,76,items.length?()=>ask('出售鱼护中 '+items.length+' 尾鲜鱼，得 '+sum+' 文？',()=>sellCreel()):null,!!items.length);
+  ledgerButton(page?'上一页 · 常用饵':'下一页 · 珍饵',59,1031,268,74,()=>{page=1-page;});
+  if(sm.isWaterUnlocked('luhua'))ledgerButton('问芦泽',379,1031,276,74,()=>{
+    const line=state.codex.ancient_shadow_catfish?LUHUA_LEGEND_CONFIG.linniangAfterCatch:LUHUA_LEGEND_CONFIG.linniangClue;
+    conversation={npc:getNpcById('linniang'),line,gain:null};
+  });
+}
+function sellCreel(){
+  const before=state.backpack,goldBefore=state.gold;
+  const r=sm.sellAllBackpack();
+  if(storageError){state.backpack=before;state.gold=goldBefore;return;}
+  tip(r.ok?'售得 '+r.earned+' 文':r.msg||'暂无可售鲜鱼');
+}
+function workshop(){
+  const boat=panel==='boat';
+  const rows=boat?[['boat',BOATS],['storage',STORAGE_BOXES]]:[['rod',RODS],['backpack',BACKPACKS]];
+  rows.forEach(([kind,items],i)=>{
+    const y=530+i*298,level=state[kind+'Level'],cur=items[level];
+    const next=kind==='boat'&&level>=1?null:items[level+1];
+    const label={boat:'舟船',rod:'钓竿',storage:'小院背箱',backpack:'随身鱼护'}[kind];
+    box(54,y-7,610,1,'#b69865');
+    text(label+' · '+cur.name+(next?' → '+next.name:''),360,y+34,30,'#173e36',600);
+    if(kind==='boat'){
+      if(art.skiff)ctx.drawImage(art.skiff,59,y+70,246,82);
+      text('乌篷灵舟 · 芦花幽泽',480,y+87,24,'#694c32');
+      text('探深 36 米 · 耐久 '+BOATS[1].maxDurability,480,y+127,23,'#694c32');
+    } else {
+      const stats=kind==='rod'?'竿力 '+cur.power+(next?' → '+next.power:'')+'   探深加成 '+(next||cur).maxDepthBonus+' 米':
+        '容量 '+cur.capacity+' 尾'+(next?' → '+next.capacity+' 尾':'');
+      text(stats,360,y+87,26,'#74421f');
+      text((next||cur).desc,360,y+133,23,'#635338',592);
+    }
+    if(!next){
+      if(kind==='boat') ledgerButton('打开山海舆图',180,y+177,360,76,()=>open('atlas'),true);
+      else text('已达最高等级',360,y+211,25,'#805337');
+      return;
+    }
+    const price=sm.getNpcPrice(shopkeepers[panel],next.price);
+    text('需 '+price+' 文',181,y+215,27,'#774222');
+    priceButton(price,'升级 '+label,308,y+177,329,()=>ask('花费 '+price+' 文换装'+next.name+'？',()=>tip(sm.buyUpgrade(kind).msg)));
+  });
 }
 function atlas() {
   if (art.atlas) ctx.drawImage(art.atlas,32,250,656,787);
@@ -206,6 +303,7 @@ function open(name='') {
     bookWater=state.currentWaterId;
     if(bookWater==='luhua') loadScenery('marshFish');
   }
+  if(name==='chest' || name==='deposit')loadScenery('marshFish');
   if(name==='bag' && state.backpack.some(item=>getFishById(item.fishId).waterId==='luhua')) loadScenery('marshFish');
   conversation=null;
   panel = name;
@@ -330,7 +428,7 @@ function cover() {
   text('一 叶 轻 舟   ·   一 竿 山 海',360,titleY+94,26,art.dawn?ink:gold);
   action(state.currentWaterId==='luhua'?'再 赴 芦 泽':'泛 舟 青 溪',182,1010,356,96,depart,true);
   text('入  镇',360,1172,32,gold);
-  text('v0.5.3',360,1244,20,'#97b4a8');
+  text('v0.5.4',360,1244,20,'#97b4a8');
   for(const a of [212,430]) box(a,1172,78,1,'#ac905e');
   buttons.push({x:244,y:1128,w:232,h:90,run:town});
 }
@@ -357,8 +455,8 @@ function village() {
   action('鱼护',268,1160,184,78,()=>open('bag'));
   action('声音设置',472,1160,216,78,()=>open('sound'));
 }
-function putInPond(id) {
-  const result=sm.moveFishToPond(id,'backpack');
+function putInPond(id,source='backpack') {
+  const result=sm.moveFishToPond(id,source);
   if (!result.ok) tip(result.msg||'放养失败');
   else if (result.autoExpandedToLv1) tip('古灯已亮 · 听雨荷塘免费扩至 6 尾');
   else if (result.newlyUnlockedDecors.includes('pond_lotus')) tip('初绽荷花 · 已放入别院第一尾鱼');
@@ -452,10 +550,11 @@ function garden() {
   }
 }
 function inventory(pool,recipient=null) {
-  const list = pool ? state.pond.fishes : state.backpack;
+  const chest=panel==='chest',deposit=panel==='deposit';
+  const list=pool?state.pond.fishes:chest?state.storage:state.backpack;
   const pages = Math.max(1,Math.ceil(list.length/6));
   page = Math.min(page,pages-1);
-  if (!list.length) text(pool?'池中暂无游鱼':'鱼护空空，去渡口抛一竿吧',360,610,32,gold);
+  if (!list.length) text(pool?'池中暂无游鱼':chest?'背箱空空，点上方存鱼':'鱼护空空，去渡口抛一竿吧',360,610,32,gold);
   list.slice(page*6,page*6+6).forEach((item,i)=>{
     const y = 262+i*128, id = item.instanceId;
     fishArt(item.fishId,item.variant,103,y+54,104);
@@ -466,8 +565,17 @@ function inventory(pool,recipient=null) {
       action(label,410,y+14,230,76,item.protected?null:()=>offer(item,recipient));
       return;
     }
+    if(chest||deposit){
+      action(chest?'取回':'存入',398,y+14,120,76,()=>{
+        const r=chest?sm.moveToBackpack(id):sm.moveToStorage(id);
+        tip(r.ok?(chest?'已取回鱼护':'已存入背箱'):r.msg);
+      });
+      action('入池',529,y+14,122,76,()=>putInPond(id,chest?'storage':'backpack'));
+      return;
+    }
     if (pool) {
-      action('移回鱼护',414,y+14,214,76,()=>tip(sm.moveFishFromPond(id,'backpack').msg||'已移回鱼护'));
+      action('移回鱼护',386,y+14,158,76,()=>tip(sm.moveFishFromPond(id,'backpack').msg||'已移回鱼护'));
+      action('存箱',555,y+14,107,76,()=>tip(sm.moveFishFromPond(id,'storage').msg||'已存入背箱'));
       return;
     }
     action(item.protected?'解保':'保护',380,y+14,90,76,()=>tip(sm.toggleFishProtection(id).msg));
@@ -482,10 +590,13 @@ function inventory(pool,recipient=null) {
     text((page+1)+' / '+pages,266,1086,24);
     action('下一页',322,1050,150,72,page+1<pages?()=>page++:null);
   }
+  if(chest||deposit){
+    text(list.length+' / '+(chest?sm.getStorageGear():sm.getBackpackGear()).capacity+' 尾',565,1085,25,gold);
+    return;
+  }
   const count = list.filter(item=>!item.protected).length;
   if (!recipient && !pool && count) action('批量出售',488,1050,174,72,()=>ask('出售鱼护中 '+count+' 尾未保护的鱼？',()=>{
-    const r=sm.sellAllBackpack();
-    tip('售得 '+r.earned+' 文');
+    sellCreel();
   }));
 }
 function book() {
@@ -505,33 +616,12 @@ function book() {
   });
 }
 function baitShop() {
-  if(scene==='town' && sm.isWaterUnlocked('luhua')) {
-    const clue=state.codex.ancient_shadow_catfish?LUHUA_LEGEND_CONFIG.linniangAfterCatch:LUHUA_LEGEND_CONFIG.linniangClue;
-    action('问芦泽',282,357,174,80,()=>{conversation={npc:getNpcById('linniang'),line:clue,gain:null};});
-  }
   BAITS.forEach((b,i)=>{
-    const y=scene==='town'?451+114*i:266+142*i;
-    const n=state.baits[b.id]||0, current=b.id===state.currentBaitId;
+    const y=266+142*i,n=state.baits[b.id]||0,current=b.id===state.currentBaitId;
     text(b.name+' ×'+n,192,y+28,28,current?gold:paper);
     text(b.sizeLabel+' · '+b.depthHint,185,y+76,22,'#9eccbf',256);
     action(current?'已选':'换饵',326,y+15,120,76,n&&!current?()=>{sm.selectBait(b.id);open();}:null,current);
-    if (scene==='town') action(sm.getNpcPrice('linniang',b.price)+'文 / '+b.bundle+'份',456,y+15,204,76,()=>tip(sm.buyBait(b.id).msg));
-    else text(n?'可用':'镇上补给',552,y+55,24,gold);
-  });
-}
-function workshop() {
-  const rows = panel==='boat' ? [['boat',BOATS,1]] : [['rod',RODS,RODS.length-1],['backpack',BACKPACKS,BACKPACKS.length-1]];
-  rows.forEach(([kind,items,limit],i)=>{
-    const level=state[kind+'Level'], next=items[level+1], y=493+i*311;
-    text('现有  ·  '+items[level].name,360,y,32,gold);
-    if(kind==='boat') {
-      text(level?'芦花幽泽已解锁 · 可潜至 36 米':'升级后可前往第二章「芦花幽泽」',360,817,29,gold);
-      if(level) action('打开山海舆图',182,894,356,88,()=>open('atlas'),true);
-    }
-    if (!next || level>=limit) return text('已达本章最高等级',360,y+99);
-    const price=sm.getNpcPrice(kind==='boat'?'amu':'laolu',next.price);
-    text(next.name+(next.capacity?'  ·  容量 '+next.capacity+' 尾':''),360,y+75);
-    action('升级  ·  '+price+' 文',204,y+134,312,78,()=>ask('花费 '+price+' 文换装'+next.name+'？',()=>tip(sm.buyUpgrade(kind).msg)),true);
+    text(n?'可用':'镇上补给',552,y+55,24,gold);
   });
 }
 function quests() {
@@ -541,7 +631,10 @@ function quests() {
     text(q.desc,360,y+46,24,paper,570);
     const claim=()=>tip(sm.claimDailyQuest(q.id).msg||'赏金已入账');
     action(q.claimed?'已领取':ready?'领取奖励':'进行中',233,y+82,254,72,!q.claimed&&ready?()=>{
-      if(q.type==='deliver_fish') ask('交付一尾未保护的'+getFishById(q.fishId).name+'？',claim);
+      if(q.type==='deliver_fish'){
+        const source=state.backpack.some(c=>c.fishId===q.fishId&&!c.protected)?'鱼护':'背箱';
+        ask('从'+source+'交付一尾未保护的'+getFishById(q.fishId).name+'？',claim);
+      }
       else claim();
     }:null);
   });
@@ -563,26 +656,27 @@ function soundSettings(){
 function sheet() {
   buttons=[];
   box(0,viewTop,720,viewBottom-viewTop,'rgba(0,16,21,.55)');
-  plate(24,120,672,1040,'#103536');
-  const titles={sound:'声音设置',atlas:'山海舆图',garden:'布置与扩建',bag:'随身鱼护',pool:'池中游鱼',book:'山海鱼谱',bait:scene==='town'?'林娘茶楼':'随身鱼饵',gear:'老鲁渔具',boat:'阿木船坊',quests:'今日悬赏'};
+  const shop=scene==='town' && !conversation?.gifting && shopKeys[panel];
+  if(!shop)plate(24,120,672,1040,'#103536');
+  const titles={chest:'小院背箱',deposit:'随身鱼护',sound:'声音设置',atlas:'山海舆图',garden:'布置与扩建',bag:'随身鱼护',pool:'池中游鱼',book:'山海鱼谱',bait:scene==='town'?'林娘茶楼':'随身鱼饵',gear:'老鲁渔具',boat:'阿木船坊',quests:'今日悬赏'};
   if(conversation?.gifting) gifts();
-  else {
-    if (scene==='town' && shopKeys[panel]) shopHeader(titles[panel],shopKeys[panel]);
-    else {
-      text(titles[panel],176,196,panel==='garden'?32:39,gold);
-      text(panel==='book'?getFishByWater(bookWater).filter(f=>state.codex[f.id]).length+' / 7':state.gold+' 文',418,196,27);
-    }
-    if(scene==='town' && shopKeys[panel]) action('关闭',554,153,110,70,()=>open());
-    else action('关闭',532,157,132,76,()=>open());
-    if(conversation) dialogue();
-    else if (panel==='bag'||panel==='pool') inventory(panel==='pool');
+  else if(shop){
+    shopHeader(shop);
+    if(conversation)dialogue();
+  } else {
+    text(titles[panel],176,196,panel==='garden'?32:39,gold);
+    if(panel==='bag'&&scene!=='river')action('背箱',343,157,156,76,()=>open('chest'));
+    else if(panel==='chest'||panel==='deposit')action(panel==='chest'?'存鱼':'看背箱',343,157,156,76,()=>open(panel==='chest'?'deposit':'chest'));
+    else text(panel==='book'?getFishByWater(bookWater).filter(f=>state.codex[f.id]).length+' / 7':state.gold+' 文',418,196,27);
+    action('关闭',532,157,132,76,()=>open());
+    if (['bag','pool','deposit','chest'].includes(panel)) inventory(panel==='pool');
     else if(panel==='book') book();
     else if(panel==='atlas') atlas();
     else if(panel==='sound') soundSettings();
     else if(panel==='bait') baitShop();
     else if(panel==='quests') quests();
     else if(panel==='garden') garden();
-    else workshop();
+
   }
   if(confirm){
     buttons=[];
@@ -851,11 +945,11 @@ function draw() {
   if (panel) sheet();
   if (!panel && pictures.failed.size && (scene!=='river'||sim.phase==='IDLE')) {
     const first=pictures.failed.keys().next().value;
-    action('0.5.3 · '+pictures.failed.size+' 张未加载 · '+first+' · 点此重试',93,797,534,75,()=>pictures.retry());
+    action('0.5.4 · '+pictures.failed.size+' 张未加载 · '+first+' · 点此重试',93,797,534,75,()=>pictures.retry());
   }
   ctx.restore();
   if (storageError || (message && until>elapsed)) {
-    const y = panel ? 1210 : scene==='river' && sim.phase==='RESULT' ? 220 : 742;
+    const y = scene==='town' && shopKeys[panel] && !conversation ? 263 : panel ? 1210 : scene==='river' && sim.phase==='RESULT' ? 220 : 742;
     plate(62,y-39,596,78);
     text(storageError?'存档读写失败，请检查本地存储':message,360,y,26,gold,556);
   }
