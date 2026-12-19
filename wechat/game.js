@@ -35,16 +35,14 @@ const viewTop=-offset/scale, viewBottom=(height-offset)/scale;
 const deep='#062023';
 const paint=require('./paint.js')(ctx,text,plate);
 const art = {};
+const pictures=require('./images.js')(wx,art);
 for (const [id, path] of Object.entries({
   sky:'waters/qingxi', river:'scenes/qingxi-depth', boat:'boats/wood_raft', skiff:'boats/wupeng',
   dawn:'scenes/jade-dawn',town:'scenes/qingxi-town',pond:'pond/qingxi-pond',
   ...Object.fromEntries(species.map(sp=>[sp.id,'fish/'+sp.id])),
   ...Object.fromEntries(['ink','gold','moon','dragon'].map(v=>[v,'variants/koi-'+v]))
 })) {
-  const image = wx.createImage();
-  image.onload = () => { art[id] = image; };
-  image.onerror = () => console.warn('Missing image', path);
-  image.src = 'assets/' + path + '.webp';
+  pictures.load(id,'assets/'+path);
 }
 const audio=require('./sound.js')(wx);
 let interacted=false;
@@ -107,10 +105,7 @@ function loadScenery(name) {
       let remaining=keys.length;
       const done=()=>{ if(!--remaining) loading.delete(name); };
       for(const key of keys) {
-        const image=wx.createImage();
-        image.onload=()=>{art[key]=image;done();};
-        image.onerror=done;
-        image.src=name+'/'+key+'.webp';
+        pictures.load(key,name+'/'+key,done);
       }
     }});
   } catch(err) { fail(err); }
@@ -281,6 +276,7 @@ function cover() {
   text('一 叶 轻 舟   ·   一 竿 山 海',360,titleY+94,26,art.dawn?ink:gold);
   action(state.currentWaterId==='luhua'?'再 赴 芦 泽':'泛 舟 青 溪',182,1010,356,96,depart,true);
   text('入  镇',360,1172,32,gold);
+  text('v0.5.1',360,1244,20,'#97b4a8');
   for(const a of [212,430]) box(a,1172,78,1,'#ac905e');
   buttons.push({x:244,y:1128,w:232,h:90,run:town});
 }
@@ -668,6 +664,10 @@ function draw() {
   if (scene==='town') village();
   if (scene==='pond') pond();
   if (panel) sheet();
+  if (!panel && pictures.failed.size && (scene!=='river'||sim.phase==='IDLE')) {
+    const first=pictures.failed.keys().next().value;
+    action('0.5.1 · '+pictures.failed.size+' 张未加载 · '+first+' · 点此重试',93,797,534,75,()=>pictures.retry());
+  }
   ctx.restore();
   if (storageError || (message && until>elapsed)) {
     const y = panel ? 1210 : scene==='river' && sim.phase==='RESULT' ? 220 : 742;

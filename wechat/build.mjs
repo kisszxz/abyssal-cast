@@ -1,3 +1,4 @@
+import {compileImage} from './images.mjs';
 import {score,effects} from "./score.mjs";
 import fs from 'node:fs';
 import path from 'node:path';
@@ -41,10 +42,13 @@ const assets = [
   ...['silver_minnow','qingxi_carp','mandarin_fish','crimson_koi','ink_catfish',
     'golden_dragon_carp','glass_koi'].map(id=>'fish/'+id)
 ];
-for(const key of assets){
-  const file='assets/'+key+'.webp';
-  write(file,fs.readFileSync(file));
+const paths={};
+async function picture(key,stem){
+  const {ext,bytes}=await compileImage(key);
+  paths[stem]=stem+'.'+ext;
+  write(paths[stem],bytes);
 }
+for(const key of assets) await picture(key,'assets/'+key);
 write('game.js',fs.readFileSync('wechat/game.js'));
 write('paint.js',fs.readFileSync('wechat/paint.js'));
 write('marsh.js',fs.readFileSync('wechat/marsh.js'));
@@ -58,11 +62,14 @@ const packs = {
 };
 const manifest=Object.fromEntries(Object.entries(packs).map(([name,keys])=>[name,keys.map(key=>path.basename(key))]));
 write('artPacks.js','module.exports = '+JSON.stringify(manifest)+';\n');
-const subpackages=Object.entries(packs).map(([name,keys])=>{
+const subpackages=[];
+for(const [name,keys] of Object.entries(packs)){
   write(name+'/game.js','// Artwork only.\n');
-  for(const key of keys) write(name+'/'+path.basename(key)+'.webp',fs.readFileSync('assets/'+key+'.webp'));
-  return {name,root:name+'/'};
-});
+  for(const key of keys) await picture(key,name+'/'+path.basename(key));
+  subpackages.push({name,root:name+'/'});
+}
+write('imagePaths.js','module.exports = '+JSON.stringify(paths,null,2)+';\n');
+write('images.js',fs.readFileSync('wechat/images.js'));
 for(const name of ['qingMusic','reedMusic']) {
   write(name+'/game.js','// Local soundtrack.\n');
   write(name+'/theme.wav',score(name==='reedMusic'));
@@ -73,6 +80,6 @@ write('game.json',JSON.stringify({deviceOrientation:'portrait',subpackages}));
 write('project.config.json',JSON.stringify({
   projectname:'jade-abyss', ...project, compileType:'game',
   appid:process.env.WX_APPID || project.appid || 'touristappid',
-  setting:{...project.setting,es6:true}
+  setting:{...project.setting,es6:true,ignoreDevUnusedFiles:false,ignoreUploadUnusedFiles:false}
 },null,2));
 effects(write);

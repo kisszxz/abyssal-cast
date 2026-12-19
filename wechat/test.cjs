@@ -7,7 +7,7 @@ global.requestAnimationFrame = fn => { next = fn; };
 global.wx = {
   createCanvas:()=>({getContext:()=>new Proxy({}, {get:(_,key)=>String(key).includes('Gradient')?()=>({addColorStop(){}}):()=>{}})}),
   getWindowInfo:()=>({windowWidth:720,windowHeight:1280}),
-  createImage:()=>({}), createInnerAudioContext:()=>({stop(){},play(){}}),
+  createImage:()=>({width:100,height:100,set src(v){this.onload();}}), createInnerAudioContext:()=>({stop(){},play(){}}),
   getStorageSync:key=>saves[key], setStorageSync:(key,value)=>{ saves[key]=value; }
 };
 for(const name of ['TouchStart','TouchMove','TouchEnd','TouchCancel','Hide','Show']) {
@@ -64,7 +64,7 @@ assert.equal(reloaded.sm.state.backpack.length,1);
 const store=reloaded.sm, s=store.state;
 const {getFishById,getFishByWater}=require('./dist/src/config/fish');
 assert.equal(getFishByWater('qingxi').length,7);
-for(const fish of getFishByWater('qingxi')) assert.ok(require('node:fs').existsSync(__dirname+'/dist/assets/fish/'+fish.id+'.webp'));
+for(const fish of getFishByWater('qingxi')) assert.ok(require('node:fs').existsSync(__dirname+'/dist/assets/fish/'+fish.id+'.png'));
 tap(360,1170); // cover -> town
 tap(140,280);
 const initial=s.baits.wheat_bait;
@@ -280,7 +280,7 @@ assert.equal(trip.canTriggerLuhuaLegendOmen(),false);
 assert.equal(captain.state.codex.ancient_shadow_catfish,undefined);
 const other=getFishByWater('luhua');
 assert.equal(other.length,7);
-for(const sp of other)assert.ok(fs.existsSync(__dirname+'/dist/marshFish/'+sp.id+'.webp'));
+for(const sp of other)assert.ok(fs.existsSync(__dirname+'/dist/marshFish/'+sp.id+'.png'));
 trip.activeSwimmer=trip.swimmers[0]=trip.makeSwimmer(other[1],true,'normal');
 trip.startFight();trip.completeCatch();tick(22);
 assert.equal(trip.lastResult.waterName,'芦花幽泽');
@@ -326,3 +326,34 @@ mixer.scene('luhua',true);assert.equal(tracks[0].active,true);
 mixer.set('music',0);assert.equal(tracks[0].active,false);
 mixer.set('effects',0);mixer.playBite();assert.equal(tracks.length,1);
 console.log('OK: stale music callbacks, ducking, mute and resume');
+
+const imagePaths=require('./dist/imagePaths.js');
+const {loadImage}=require('@napi-rs/canvas');
+async function validatePictures(){
+  const pending=[],art={};
+  const loader=require('./dist/images.js')({createImage:()=>({
+    width:20,height:10,set src(url){pending.push({url,image:this});}
+  })},art);
+  for(const key of Object.keys(imagePaths)) loader.load(key,key);
+  assert.equal(pending.length,4);
+  const first=pending.shift();
+  first.image.onerror({errMsg:'simulated missing image'});
+  const retry=pending.pop();
+  assert.equal(retry.url,'./'+first.url);
+  const warn=console.warn;
+  try {console.warn=()=>{};retry.image.onerror({});} finally {console.warn=warn;}
+  assert.equal(loader.failed.size,1);
+  loader.retry();
+  while(pending.length) pending.shift().image.onload();
+  assert.equal(Object.keys(art).length,Object.keys(imagePaths).length);
+  assert.equal(loader.failed.size,0);
+  for(const file of Object.values(imagePaths)){
+    const bytes=fs.readFileSync(__dirname+'/dist/'+file);
+    assert.ok(file.endsWith('.png')||file.endsWith('.jpg'),file);
+    assert.equal(bytes.readUInt16BE(0),file.endsWith('.png')?0x8950:0xffd8,file);
+    const img=await loadImage(bytes);
+    assert.ok(img.width>0 && img.height>0,file);
+  }
+  console.log('OK: '+Object.keys(imagePaths).length+' packaged JPEG/PNG images decoded, queue and retry verified');
+}
+validatePictures().catch(e=>{console.error(e);process.exitCode=1;});
