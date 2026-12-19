@@ -1,6 +1,6 @@
 {
   "name": "jade-abyss-wechat-build",
-  "version": "0.5.1",
+  "version": "0.5.2",
   "private": true,
   "devDependencies": {
     "@napi-rs/canvas": "0.1.100"

@@ -148,7 +148,9 @@ const slot='jade-abyss:wechat-poc:v1';
 delete saves[slot];
 wx.getWindowInfo=()=>({windowWidth:720,windowHeight:1280});
 wx.getMenuButtonBoundingClientRect=()=>({bottom:0});
+const loadedImages=new Set();
 wx.createImage=()=>({width:640,height:320,set src(path){
+  loadedImages.add(path);
   assert.ok(fs.existsSync(__dirname+'/dist/'+path),path);
   this.onload();
 }});
@@ -166,6 +168,7 @@ const owner=restart();
 assert.deepEqual(requested,[]);
 tap(360,1172); tap(140,280); tap(590,186); tap(575,305);
 assert.deepEqual(requested,['qingMusic','shops','garden']);
+assert.ok(loadedImages.has('shops/boat.jpg') && loadedImages.has('assets/boats/wood_raft.png'));
 const pond=owner.state.pond;
 const stock=(id,variant='normal')=>{
   const fish=owner.addCatch(getFishById(id),2,5,variant).catchItem;
@@ -357,3 +360,55 @@ async function validatePictures(){
   console.log('OK: '+Object.keys(imagePaths).length+' packaged JPEG/PNG images decoded, queue and retry verified');
 }
 validatePictures().catch(e=>{console.error(e);process.exitCode=1;});
+
+// Both a water tap and the central button should lift, while a swipe or cancel must not.
+delete saves[slot];
+const social=restart(), fishing=require('./dist/game.js').sim;
+tap(360,1060);tap();tick(25);
+fishing.swimmers=[];fishing.hookDepth=8;
+tap(310,548);
+assert.equal(fishing.phase,'HOVERING');
+assert.equal(fishing.hookDepth,6.8);
+tap(310,548);tap(360,1150);
+assert.ok(Math.abs(fishing.hookDepth-4.4)<.001);
+const depth=fishing.hookDepth;
+touch('Start',250,500);touch('Move',313,510);touch('Move',250,500);touch('End',250,500);
+assert.equal(fishing.hookDepth,depth);
+touch('Start',240,510);events.TouchCancel();
+assert.equal(fishing.hookDepth,depth);
+tap(110,1150);assert.equal(fishing.phase,'SINKING');
+tap(330,530);tap(600,1150);assert.equal(fishing.phase,'IDLE');
+tap(610,1160);
+for(const [npc,x,y] of [['amu',570,530],['laolu',140,570],['linniang',140,280]]){
+  tap(x,y);tap(556,392);
+  assert.equal(social.state.npcAffinity[npc],12);
+  tap(533,1030);
+  assert.equal(social.state.npcAffinity[npc],12);
+  assert.equal(social.state.npcChatIndex[npc],2);
+  tap(610,185);
+}
+const locked=social.addCatch(getFishById('crimson_koi'),2,4,'moon').catchItem;
+const gift=social.addCatch(getFishById('crimson_koi'),2,4).catchItem;
+tap(140,280);tap(556,392);tap(315,1030);
+tap(530,310);tap(460,699);
+assert.equal(social.state.backpack.length,2);
+tap(530,440);tap(209,699);
+assert.equal(social.state.backpack.length,2);
+wx.setStorageSync=()=>{throw Error('quota');};
+tap(530,440);tap(460,699);
+assert.equal(social.state.backpack[1].instanceId,gift.instanceId);
+assert.equal(social.state.npcAffinity.linniang,12);
+wx.setStorageSync=write;
+tap(530,440);tap(460,699);
+assert.equal(social.state.backpack.length,1);
+assert.equal(social.state.backpack[0].instanceId,locked.instanceId);
+assert.equal(social.state.npcAffinity.linniang,51);
+assert.equal(social.getNpcPrice('linniang',100),95);
+const again=restart();
+assert.equal(again.state.npcAffinity.linniang,51);
+tap(360,1170);tap(140,280);tap(556,392);
+assert.equal(again.state.npcAffinity.linniang,51);
+tap(610,185);tap(505,942);tap(610,1160);
+tap(140,280);tap(556,392);
+assert.equal(again.state.npcAffinity.linniang,63);
+console.log('OK: repeat jig, drag, NPC chats, protected gifts, cancel, rollback, discount and reload');
