@@ -5,7 +5,7 @@ Date.now = () => clock;
 Math.random = () => (seed = (seed*16807)%2147483647)/2147483647;
 global.requestAnimationFrame = fn => { next = fn; };
 global.wx = {
-  createCanvas:()=>({getContext:()=>new Proxy({}, {get:()=>()=>{}})}),
+  createCanvas:()=>({getContext:()=>new Proxy({}, {get:(_,key)=>String(key).includes('Gradient')?()=>({addColorStop(){}}):()=>{}})}),
   getWindowInfo:()=>({windowWidth:720,windowHeight:1280}),
   createImage:()=>({}), createInnerAudioContext:()=>({stop(){},play(){}}),
   getStorageSync:key=>saves[key], setStorageSync:(key,value)=>{ saves[key]=value; }
@@ -121,3 +121,21 @@ assert.equal(store.getCurrentBait().id,'worm_bait');
 tap(100); tick();
 assert.equal(store.getCurrentBait().id,'wheat_bait');
 console.log('OK: cast, fight, snap, reload, shop, pond rollback, protection, sale, gear, quests and bait');
+
+// Repeat navigation and casting with a notch and the WeChat menu above the stage.
+for(const [w,h,menu,bottom] of [[390,844,87,34],[375,667,60,0],[360,800,64,24]]) {
+  wx.getWindowInfo=()=>({windowWidth:w,windowHeight:h,safeArea:{top:20,bottom:h-bottom}});
+  wx.getMenuButtonBoundingClientRect=()=>({bottom:menu});
+  delete require.cache[require.resolve('./dist/game.js')];
+  const {sim:game}=require('./dist/game.js');
+  const scale=Math.min(w/720,(h-bottom-menu)/1280);
+  const press=(x,y)=>tap(w/2+(x-360)*scale,(h-bottom+menu)/2+(y-640)*scale);
+  press(360,1172);
+  press(560,942);
+  press(360,1154);
+  assert.equal(game.phase,'SINKING');
+  tick(25);
+  press(120,1160);
+  assert.equal(game.phase,'IDLE');
+}
+console.log('OK: three viewport and menu layouts');

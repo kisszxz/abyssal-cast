@@ -45,6 +45,7 @@ for(const key of assets){
   write(file,fs.readFileSync(file));
 }
 write('game.js',fs.readFileSync('wechat/game.js'));
+write('paint.js',fs.readFileSync('wechat/paint.js'));
 write('game.json',JSON.stringify({deviceOrientation:'portrait'}));
 write('project.config.json',JSON.stringify({
   projectname:'jade-abyss', ...project, compileType:'game',
@@ -52,13 +53,28 @@ write('project.config.json',JSON.stringify({
   setting:{...project.setting,es6:true}
 },null,2));
 // Tiny mono PCM cues, without an audio encoder dependency.
-for(const [name,freq] of [['cast',440],['bite',880],['catch',660]]){
-  const n=4800, data=Buffer.alloc(44+n*2);
+const cues = {
+  cast:[.32,360,860,.43], bite:[.31,880,1175,0], catch:[.62,523,784,0],
+  reel:[.046,1450,560,.62], hook:[.15,340,630,.25], jig:[.1,680,930,.28],
+  surge:[.36,176,90,.65], warning:[.18,320,307,0], snap:[.14,1200,212,.54],
+  treasure:[.39,784,1047,0]
+};
+for(const [name,[seconds,low,high,noise]] of Object.entries(cues)){
+  const n=Math.round(24000*seconds), data=Buffer.alloc(44+n*2);
   data.write('RIFF'); data.writeUInt32LE(data.length-8,4); data.write('WAVEfmt ',8);
   data.writeUInt32LE(16,16); data.writeUInt16LE(1,20); data.writeUInt16LE(1,22);
   data.writeUInt32LE(24000,24); data.writeUInt32LE(48000,28);
   data.writeUInt16LE(2,32); data.writeUInt16LE(16,34);
   data.write('data',36); data.writeUInt32LE(n*2,40);
-  for(let i=0;i<n;i++) data.writeInt16LE(Math.round(6000*Math.sin(i*freq*Math.PI/12000)*Math.sin(Math.PI*i/n)),44+2*i);
+  let seed=17,phase=0;
+  for(let i=0;i<n;i++) {
+    const u=i/n;
+    seed=(seed*16807)%2147483647;
+    const t=noise?u:(u<.38?0:1);
+    phase+=Math.PI*(low+(high-low)*t)/12000;
+    const tone=.75*Math.sin(phase)+.25*Math.sin(phase*2.004);
+    const amp=(name==='reel'?2200:7400)*Math.min(1,i/80)*(1-u)**1.5;
+    data.writeInt16LE(Math.round(amp*(tone*(1-noise)+noise*(seed/1073741824-1))),44+2*i);
+  }
   write(name+'.wav',data);
 }

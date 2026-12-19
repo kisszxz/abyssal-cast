@@ -10,7 +10,8 @@ const canvas = wx.createCanvas();
 const info = wx.getWindowInfo ? wx.getWindowInfo() : wx.getSystemInfoSync();
 const ratio = Math.min(2, info.pixelRatio || 1);
 const width = info.windowWidth, height = info.windowHeight;
-const top = info.safeArea?.top || 0;
+const menu = wx.getMenuButtonBoundingClientRect?.();
+const top = Math.max(info.safeArea?.top || 0, Number(menu?.bottom) || 0);
 const scale = Math.min(width / 720, ((info.safeArea?.bottom || height) - top) / 1280);
 const left = (width - scale * 720) / 2;
 const offset = top + ((info.safeArea?.bottom || height) - top - scale * 1280) / 2;
@@ -24,6 +25,9 @@ ctx.translate(left, offset);
 ctx.scale(scale, scale);
 
 
+const viewTop=-offset/scale, viewBottom=(height-offset)/scale;
+const deep='#062023';
+const paint=require('./paint.js')(ctx,text,plate);
 const art = {};
 for (const [id, path] of Object.entries({
   sky:'waters/qingxi', river:'scenes/qingxi-depth', boat:'boats/wood_raft', skiff:'boats/wupeng',
@@ -36,20 +40,28 @@ for (const [id, path] of Object.entries({
   image.onerror = () => console.warn('Missing image', path);
   image.src = 'assets/' + path + '.webp';
 }
-const audio = {};
-for (const key of ['unlock','playJig','playPerfectHook','playHookSet','playTreasure','playSurge',
-  'playWarning','playExhaustedCue','playReelTick','playSnap','playEscape']) audio[key] = () => {};
-for (const [key, file] of Object.entries({playCast:'cast', playBite:'bite', playCatchFanfare:'catch'})) {
-  let sound;
+const audio = { unlock(){} };
+const sounds = {};
+const cues = {
+  playCast:'cast', playBite:'bite', playCatchFanfare:'catch', playJig:'jig',
+  playPerfectHook:'hook', playHookSet:'hook', playReelTick:'reel',
+  playTreasure:'treasure', playSurge:'surge', playWarning:'warning',
+  playExhaustedCue:'jig', playSnap:'snap', playEscape:'surge'
+};
+function stopSounds() {
+  for (const sound of Object.values(sounds)) sound.stop();
+}
+for (const [key,file] of Object.entries(cues)) {
   audio[key] = () => {
     try {
       if (sm.state.muted || paused) return;
-      if (!sound) {
-        sound = wx.createInnerAudioContext();
-        sound.src = file + '.wav';
+      if (!sounds[file]) {
+        const sound=wx.createInnerAudioContext();
+        sound.src=file+'.wav';
+        sounds[file]=sound;
       }
-      sound.stop();
-      sound.play();
+      sounds[file].stop();
+      sounds[file].play();
     } catch (error) { console.warn(error); }
   };
 }
@@ -139,7 +151,7 @@ function plate(x,y,w,h,color='rgba(6,40,43,.91)',edge='#a79466',r=18) {
   ctx.lineWidth=2; ctx.strokeStyle=edge; ctx.stroke();
 }
 function action(label,x,y,w,h,run,bright=false) {
-  plate(x,y,w,h,bright?jade:undefined,bright?gold:undefined,h/2);
+  plate(x,y,w,h,bright?jade:undefined,bright?gold:undefined,bright?20:14);
   text(label,x+w/2,y+h/2,h>80?34:26,run?paper:'#91aaa5',w-18);
   if (run) buttons.push({x,y,w,h,run});
 }
@@ -160,34 +172,67 @@ function scenery(id,top,h) {
   if (art[id]) ctx.drawImage(art[id],0,top,720,h);
 }
 function cover() {
-  const h = 720*1496/1051;
-  scenery('dawn',80,h);
+  // Preserve the eye on narrow displays. Extend the deep water under the controls.
+  const margin=left/scale;
+  const h=Math.max(1170-viewTop*.65,(720+2*margin)*1496/1051), w=h*1051/1496;
+  const x=Math.min(-margin,Math.max(48-.187*w,(720-w)/2)), y=viewTop;
+  if (art.dawn) {
+    ctx.drawImage(art.dawn,x,y,w,h);
+    const eye=x+w*.187, lantern=x+w*.61;
+    const pulse=Math.sin(elapsed*1.9);
+    paint.glow(eye,y+h*.555,24+6*pulse,'rgba(255,206,85,.8)');
+    paint.glow(lantern,y+h*.345,43+7*pulse,'rgba(255,152,51,.7)');
+    for (let i=0;i<3;i++) {
+      const t=(elapsed*.23+i/3)%1;
+      paint.ripple(lantern,y+h*.408+12*t,12+t*62,.52*(1-t));
+    }
+    paint.fade(y+h*.71,y+h,'rgba(6,32,35,0)',deep);
+  }
+  const titleY=Math.max(66,y+h*.145);
   if (art.dawn) {
     ctx.save();
-    ctx.globalAlpha=.4+.25*Math.sin(elapsed*2);
-    ctx.fillStyle='#ffcb63';
-    ctx.beginPath(); ctx.arc(135,80+h*.555,6,0,Math.PI*2); ctx.fill();
+    ctx.translate(360,titleY+62);
+    ctx.scale(1,.35);
+    const wash=ctx.createRadialGradient(0,0,10,0,0,340);
+    wash.addColorStop(0,'rgba(255,234,198,.88)');
+    wash.addColorStop(1,'rgba(255,234,198,0)');
+    box(-340,-340,680,680,wash);
     ctx.restore();
   }
-  text('沧 澜 垂 钓',360,205,78,art.dawn?ink:paper);
-  text('一 叶 轻 舟    ·    一 竿 山 海',360,291,26,art.dawn?ink:gold);
+  text('沧 澜 垂 钓',346,titleY,83,art.dawn?ink:paper);
+  plate(568,titleY-27,30,59,'#a63a25','#be5940',4);
+  text('山',583,titleY-13,20); text('海',583,titleY+11,20);
+  text('一 叶 轻 舟   ·   一 竿 山 海',360,titleY+94,26,art.dawn?ink:gold);
   action('泛 舟 青 溪',182,1010,356,96,depart,true);
-  action('入 镇',244,1136,232,72,town);
+  text('入  镇',360,1172,32,gold);
+  for(const a of [212,430]) box(a,1172,78,1,'#ac905e');
+  buttons.push({x:244,y:1128,w:232,h:90,run:town});
 }
 function village() {
-  scenery('town',112,1023);
-  text('青 溪 古 镇     ·     '+state.gold+' 文',290,63,35,gold);
+  if (art.sky) ctx.drawImage(art.sky,-430,viewTop,1600,105-viewTop);
+  paint.fade(viewTop,103,'rgba(6,32,35,.42)',deep);
+  scenery('town',102,1023);
+  paint.fade(102,214,deep,'rgba(6,32,35,0)');
+  paint.fade(1010,1126,'rgba(6,32,35,0)',deep);
+  text('青 溪 古 镇',174,65,40,gold);
+  text(state.gold+' 文',415,67,27);
   for(const [label,x,y,run] of [
-    ['林娘茶楼',140,280,()=>open('bait')],['青溪别院',573,305,()=>{scene='pond';}],
-    ['老鲁渔具',136,565,()=>open('gear')],['阿木船坊',570,531,()=>open('boat')],
-    ['悬赏榜',152,796,()=>open('quests')],['渡口出航',507,942,depart]
-  ]) action(label,x-97,y-37,194,74,run,label==='渡口出航');
+    ['茶楼',140,280,()=>open('bait')],['别院',573,305,()=>{scene='pond';}],
+    ['渔具铺',136,565,()=>open('gear')],['船坊',570,531,()=>open('boat')],
+    ['悬赏',152,796,()=>open('quests')],['出航',507,942,depart]
+  ]) {
+    const sx=x+(x<360?-53:53);
+    paint.plaque(label,sx,y,label==='出航');
+    buttons.push({x:x-116,y:y-92,w:232,h:184,run});
+  }
   action('山海鱼谱',32,1160,216,78,()=>open('book'));
   action('鱼护',268,1160,184,78,()=>open('bag'));
-  action(state.muted?'开启声音':'关闭声音',472,1160,216,78,()=>sm.toggleMute());
+  action(state.muted?'开启声音':'关闭声音',472,1160,216,78,()=>{if (sm.toggleMute()) stopSounds();});
 }
 function pond() {
   scenery('pond',0,1280);
+  paint.fade(0,120,deep,'rgba(6,32,35,0)');
+  paint.fade(1090,1280,'rgba(6,32,35,0)',deep);
   const list = state.pond.fishes;
   plate(26,56,336,74);
   text('青溪别院  ·  '+list.length+'/'+sm.getPondCapacity()+' 尾',194,93);
@@ -285,7 +330,7 @@ function quests() {
 }
 function sheet() {
   buttons=[];
-  box(0,0,720,1280,'rgba(0,16,21,.55)');
+  box(0,viewTop,720,viewBottom-viewTop,'rgba(0,16,21,.55)');
   plate(24,120,672,1040,'#103536');
   const titles={bag:'随身鱼护',pool:'池中游鱼',book:'山海鱼谱',bait:scene==='town'?'林娘茶楼':'随身鱼饵',gear:'老鲁渔具',boat:'阿木船坊',quests:'今日悬赏'};
   text(titles[panel],176,196,39,gold);
@@ -310,8 +355,7 @@ function river() {
   const p = sim.phase, cam = sim.cameraX, dir = sim.boatDir;
   const bx = sim.boatX - cam, hx = sim.hookX - cam;
   const hy = depthToY(sim.hookDepth,24);
-  box(0,0,720,1280,'#0c3035');
-  if (art.sky) ctx.drawImage(art.sky,-cam,0,1600,340);
+  if (art.sky) ctx.drawImage(art.sky,-cam,viewTop,1600,340-viewTop);
   if (art.river) ctx.drawImage(art.river,0,340,720,664);
   if (sim.weather.id==='rain') {
     ctx.beginPath();
@@ -321,25 +365,24 @@ function river() {
     }
     ctx.strokeStyle='rgba(255,255,255,.56)'; ctx.lineWidth=1.5; ctx.stroke();
   }
-  if (sim.weather.tint) box(0,0,720,1004,sim.weather.tint);
+  if (sim.weather.tint) box(0,viewTop,720,1004-viewTop,sim.weather.tint);
   for (const t of sim.treasures) {
-    const x=t.x-cam, y=depthToY(t.depth,24);
-    plate(x-21,y-21,42,42,undefined,gold,21);
-    text({coin:'钱',chest:'匣',silk:'丝'}[t.kind],x,y,22,gold);
+    paint.treasure(t.kind,t.x-cam,depthToY(t.depth,24)+Math.sin(t.bobPhase)*6);
   }
+  const bob=Math.sin(elapsed*1.9)*2;
+  for(let i=0;i<3;i++){
+    const t=(i/3+elapsed*.32)%1;
+    paint.ripple(bx-dir*82,342+4*t,23+t*67,.65*(1-t));
+  }
+  if (!flight) for (const r of sim.ripples) paint.ripple(r.x-cam,r.y,r.r,r.alpha);
   ctx.save();
-  ctx.translate(bx,310);
+  ctx.translate(bx,310+bob);
   ctx.scale(dir,1);
   if (boat) ctx.drawImage(boat,-130,-48,260,87);
   else box(-100,10,200,20,'#be985b');
   ctx.restore();
-  const rodX = bx + dir*135, ty = p === 'FIGHT' ? 200 + sim.fightTension : 200;
-  ctx.strokeStyle = '#342a24';
-  ctx.lineWidth = 5;
-  ctx.beginPath();
-  ctx.moveTo(bx+dir*(state.boatLevel?65:-10),311);
-  ctx.quadraticCurveTo(bx+dir*85,165,rodX,ty);
-  ctx.stroke();
+  const load=p==='FIGHT'?sim.fightTension/100:0;
+  const [rodX,ty]=paint.rod(bx+dir*(state.boatLevel?58:-10),311+bob,dir,load,state.boatLevel?108:161);
   for (let i=0;i<22;i++) {
     const x=(i*113+Math.sin(elapsed+i)*12+720)%720;
     const y=983-(i*97+elapsed*18)%621;
@@ -351,33 +394,39 @@ function river() {
     const x = hooked ? hx : fish.x-cam;
     if (x < -70 || x > 790) continue;
     const w=(fish.species.sizePx*2.65)*(1+.035*Math.sin(fish.tailPhase));
-    fishArt(fish.species.id,fish.variant,hooked?hx+fish.dir*w*.38:x,hooked?hy:depthToY(fish.depth,24),w,fish.dir);
+    fishArt(fish.species.id,fish.variant,hooked?hx-fish.dir*w*.445:x,hooked?hy:depthToY(fish.depth,24),w,fish.dir);
   }
   if (p !== 'IDLE' && p !== 'RESULT') {
     const t = 1-flight/0.42, x = rodX+(hx-rodX)*t, y = ty+(hy-ty)*t-220*t*(1-t);
-    ctx.strokeStyle = '#fff4cd';
-    ctx.lineWidth = 2;
+    ctx.strokeStyle = 'rgba(255,249,221,.88)';
+    ctx.lineWidth = 1.6;
     ctx.beginPath();
     ctx.moveTo(rodX,ty);
-    ctx.lineTo(x,y);
+    ctx.quadraticCurveTo((rodX+x)/2+(p==='FIGHT'?0:sim.hookSway), (ty+y)/2, x,y);
     ctx.stroke();
-    ctx.fillStyle = '#fcb858';
-    ctx.beginPath();
-    ctx.arc(x,y,7,0,Math.PI*2);
-    ctx.fill();
+    if (p!=='FIGHT' && p!=='BITE') {
+      ctx.beginPath(); ctx.moveTo(x,y); ctx.lineTo(x,y+10);
+      ctx.arc(x+6,y+10,6,Math.PI,0,true); ctx.stroke();
+      paint.circle(x,y,5,sm.getCurrentBait().color,gold);
+    }
   }
+  paint.fade(838,1005,'rgba(6,32,35,0)',deep);
   for(const pop of sim.popups) text(pop.text,Math.max(200,Math.min(520,pop.x-cam)),pop.y,25,pop.color,384);
-  plate(18,24,406,64);
-  text('青溪古渡   ·   鱼护 '+state.backpack.length+'/'+sm.getBackpackGear().capacity+'   ·   '+state.gold+' 文',221,56,26);
-  plate(18,98,350,56);
-  text(sim.weather.name+'   ·   耐久 '+state.durability+'/'+sm.getMaxDurability(),193,126,25,gold);
+  plate(20,18,424,96,'rgba(6,39,42,.80)','#af9868',15);
+  text('青溪古渡',110,47,30,gold);
+  text('鱼护 '+state.backpack.length+'/'+sm.getBackpackGear().capacity+'   ·   '+state.gold+' 文',307,47,25);
+  text(sim.weather.name,82,86,23);
+  text('耐久 '+state.durability+'/'+sm.getMaxDurability(),204,86,22);
+  box(290,82,128,9,'#052326');
+  box(290,82,128*state.durability/sm.getMaxDurability(),9,'#6cc6a8');
   if (p==='IDLE') {
     const bait=selectedBait();
     action(bait.name+' ×'+state.baits[bait.id]+'  ·  换饵',22,914,354,74,()=>open('bait'));
     action('山海鱼谱',495,914,202,74,()=>open('book'));
-    text(!state.totalCaught?'左右滑动移舟，轻点抛竿':sim.isDropInHotspot()?'落点在鱼窝内':sim.hotspot.x>sim.getCastDropX()?'向右移舟寻找鱼窝 →':'← 向左移舟寻找鱼窝',360,1042,27,gold);
+    text(!state.totalCaught?'左右滑动移舟，轻点抛竿':sim.isDropInHotspot()?'落点在鱼窝内':sim.hotspot.x>sim.getCastDropX()?'向右移舟寻找鱼窝 →':'← 向左移舟寻找鱼窝',360,1024,25,gold);
     action('鱼护',18,1108,180,110,()=>open('bag'));
-    action('抛竿入水',218,1092,284,142,cast,true);
+    paint.reel(360,1154,'抛竿入水');
+    buttons.push({x:218,y:1055,w:284,h:202,run:cast});
     action('回镇',522,1108,180,110,town);
   } else if (p==='RESULT') {
     const r=sim.lastResult, item=r.catchItem;
@@ -427,9 +476,12 @@ function cast() {
 }
 function draw() {
   buttons=[];
-  box(0,0,720,1280,ink);
+  box(-left/scale,viewTop,width/scale,viewBottom-viewTop,deep);
   ctx.save();
-  ctx.beginPath(); ctx.rect(0,0,720,1280); ctx.clip();
+  ctx.beginPath();
+  const bleed=scene==='cover'?left/scale:0;
+  ctx.rect(-bleed,viewTop,720+2*bleed,viewBottom-viewTop);
+  ctx.clip();
   if (scene==='cover') cover();
   if (scene==='river') river();
   if (scene==='town') village();
@@ -473,7 +525,7 @@ wx.onTouchEnd(e => {
   if (finger && e.changedTouches.some(t => t.identifier === finger.id)) release();
 });
 wx.onTouchCancel(release);
-wx.onHide(() => { paused = true; release(); save(); });
+wx.onHide(() => { paused = true; release(); save(); stopSounds(); });
 wx.onShow(() => { time = 0; paused = false; });
 function frame() {
   if (!paused) {
@@ -482,8 +534,9 @@ function frame() {
     time = now;
     elapsed += dt;
     if (scene === "river" && !panel) {
-      if (flight) flight = Math.max(0,flight-dt);
-      else sim.update(dt);
+      if (flight) {
+        flight = Math.max(0,flight-dt);
+      } else sim.update(dt);
       if (sim.phase==="IDLE" || sim.phase==="RESULT") onHook=null;
     }
     draw();
