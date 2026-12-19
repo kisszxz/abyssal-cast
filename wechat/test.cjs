@@ -505,7 +505,7 @@ function land(id,weight,variant='normal'){
 }
 const firstCard=land('mandarin_fish',4.45);
 assert.ok(labels.includes('山海博物志 · 灵品 · 青溪古渡'));
-assert.ok(labels.includes('估价 78 文') && labels.includes('青溪古渡鱼谱 1/7'));
+assert.ok(labels.includes('估价 78 文') && labels.includes('初入图鉴  ｜  青溪古渡鱼谱 1/7'));
 assert.ok(labels.includes('初') && labels.includes('获'));
 tap(240,832);tick(90);
 assert.equal(album.state.quickResultMode,true);
@@ -533,3 +533,60 @@ assert.equal(castSim.phase,'RESULT');
 tap(430,750);assert.equal(castSim.phase,'SINKING');
 assert.equal(restart().state.quickResultMode,true);
 console.log('OK: specimen card, quick repeats, manual close, records, variants, full pond, recast and saved setting');
+
+delete saves[slot];
+let keyboard,input,confirmName;
+wx.showKeyboard=opts=>{keyboard=opts;};
+wx.onKeyboardInput=fn=>{input=fn;};
+wx.onKeyboardConfirm=fn=>{confirmName=fn;};
+const home=restart(), angling=require('./dist/game.js').sim;
+tap(360,1060);
+function specimen(variant,weight){
+  labels.length=0;
+  Object.assign(angling,{phase:'FIGHT',fightFish:getFishById('mandarin_fish'),fightVariant:variant,fightWeight:weight,fightStartDepth:9});
+  angling.completeCatch();tick();
+  return angling.lastResult.catchItem;
+}
+const pet=specimen('ink',4.45);
+assert.ok(labels.includes('山海异珍 · 墨染 · 灵品 · 青溪古渡'));
+assert.ok(labels.includes('墨染 · 桃花鳜鱼')&&labels.includes('首')&&labels.includes('珍')&&labels.includes('墨'));
+assert.ok(labels.includes('通体泼墨玄黑，似宣纸飞白游弋水中。'));
+tap(200,750);
+specimen('ink',5);
+assert.ok(labels.includes('破')&&labels.includes('纪')&&labels.some(l=>l.includes('超越旧纪 +0.55 斤')));
+tap(560,752);
+for(const [v,title] of [['gold','金鳞'],['moon','月华'],['dragon','龙纹']]){
+  specimen(v,3);
+  assert.ok(labels.includes(title+' · 桃花鳜鱼'));
+  tap(560,752);
+}
+tap(580,1130);tap(572,305);
+labels.length=0;
+tap(360,720);
+assert.ok(labels.includes('青 溪 别 院   ·   游 鱼 签'));
+assert.ok(labels.includes('灵品  ·  已保护'));
+tap(170,822);assert.equal(keyboard.maxLength,10);
+input({value:'小墨'});tap(220,476);
+assert.equal(pet.nickname,'');
+tap(170,822);confirmName({value:'小墨'});tick();
+assert.equal(pet.nickname,'小墨');
+const normalWriter=wx.setStorageSync;
+wx.setStorageSync=()=>{throw Error('full');};
+tap(170,822);input({value:'不应保存'});tap(440,476);
+assert.equal(pet.nickname,'小墨');
+wx.setStorageSync=normalWriter;
+tap(170,822);confirmName({value:''});tick();assert.equal(pet.nickname,'');
+tap(170,822);input({value:'一二三四五六七八九十多'});tap(440,476);
+assert.equal(pet.nickname,'一二三四五六七八九十');
+tap(530,823);
+const baitBefore={...home.state.baits},goldBefore=home.state.gold;
+tap(615,205);tap(248,720);tick(25);
+assert.deepEqual(home.state.baits,baitBefore);assert.equal(home.state.gold,goldBefore);
+assert.ok(labels.includes('轻点池面撒米 · 不消耗鱼饵'));
+labels.length=0;tap(85,201);tick(3);assert.equal(labels.length,0);
+tap(356,688);assert.ok(labels.includes('静观'));
+tap(600,1180);tap(115,310);tap(364,825);
+assert.equal(home.state.pond.fishes.length,0);
+const recovered=restart().state.storage.find(i=>i.instanceId===pet.instanceId);
+assert.ok(recovered.protected&&recovered.nickname===pet.nickname);
+console.log('OK: four forms and seals, record delta, tap fish, rename and rollback, quiet view, free feeding, storage reload');

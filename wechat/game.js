@@ -91,7 +91,7 @@ let flight = 0, finger = null, paused = false, time = 0, elapsed = 0;
 let message = '', until = 0;
 const tip = str => { message = str; until = elapsed + 2; };
 sim.onToast = str=>{
-  if (!str.includes('流萤下') && !str.includes('萤火聚灵')) tip(str);
+  if (!str.startsWith('首获山海异珍') && !str.includes('流萤下') && !str.includes('萤火聚灵')) tip(str);
 };
 sim.onResult = r => {
   if(!r?.catchItem)sim.resultAutoDismiss=false;
@@ -367,8 +367,43 @@ function action(label,x,y,w,h,run,bright=false) {
   text(label,x+w/2,y+h/2,h>80?34:26,run?paper:'#91aaa5',w-18);
   if (run) buttons.push({x,y,w,h,run});
 }
+// Recolour only discovered non-koi forms. Preserve transparent fins and the species' markings.
+const skins=new Map();
+function variantSkin(id,variant){
+  if(!variant||variant==='normal'||!art[id])return null;
+  if(id==='qingxi_carp'||id==='crimson_koi')return art[variant];
+  const key=id+'/'+variant;
+  if(skins.has(key))return skins.get(key);
+  const ramp={
+    ink:[[4,16,23],[38,57,63],[207,221,216]],
+    gold:[[74,32,6],[222,146,32],[255,250,176]],
+    moon:[[18,44,84],[94,182,225],[247,255,255]],
+    dragon:[[62,13,13],[195,49,20],[255,220,103]]
+  }[variant];
+  if(!ramp)return null;
+  try{
+    const base=art[id],c=wx.createCanvas();
+    c.width=base.width;c.height=base.height;
+    const g=c.getContext('2d');
+    g.drawImage(base,0,0);
+    const pixels=g.getImageData(0,0,c.width,c.height),d=pixels.data;
+    for(let i=0;i<d.length;i+=4){
+      if(!d[i+3])continue;
+      const y=(.299*d[i]+.587*d[i+1]+.114*d[i+2])/255;
+      const pivot=variant==='ink'?.68:.48,k=y<pivot?0:1;
+      const t=k?(y-pivot)/(1-pivot):y/pivot;
+      for(let j=0;j<3;j++)d[i+j]=ramp[k][j]*(1-t)+ramp[k+1][j]*t;
+    }
+    g.putImageData(pixels,0,0);
+    skins.set(key,c);
+    return c;
+  }catch{
+    skins.set(key,null);
+    return null;
+  }
+}
 function fishArt(id,variant,x,y,w,dir=-1,phase=null,shadow=false) {
-  const skin = ['qingxi_carp','crimson_koi'].includes(id) && art[variant];
+  const skin=shadow?null:variantSkin(id,variant);
   const image = shadow ? art[id+'-ink'] : skin || art[id];
   ctx.save();
   ctx.translate(x,y);
@@ -431,7 +466,7 @@ function cover() {
   text('一 叶 轻 舟   ·   一 竿 山 海',360,titleY+94,26,art.dawn?ink:gold);
   action(state.currentWaterId==='luhua'?'再 赴 芦 泽':'泛 舟 青 溪',182,1010,356,96,depart,true);
   text('入  镇',360,1172,32,gold);
-  text('v0.5.5',360,1244,20,'#97b4a8');
+  text('v0.5.6',360,1244,20,'#97b4a8');
   for(const a of [212,430]) box(a,1172,78,1,'#ac905e');
   buttons.push({x:244,y:1128,w:232,h:90,run:town});
 }
@@ -466,51 +501,8 @@ function putInPond(id,source='backpack') {
   else tip('已收入别院');
   return result.ok;
 }
-function pond() {
-  const tier=sm.getPondSceneTierInfo(), p=state.pond;
-  const bg='pond-lv'+tier.level;
-  scenery(art[bg]?bg:'pond',0,1280);
-  paint.fade(0,140,deep,'rgba(6,32,35,0)');
-  paint.fade(1090,1280,'rgba(6,32,35,0)',deep);
-  const show=id=>p.unlockedDecors[id] && p.activeDecors[id];
-  if(show('river_grass') && art['river-grass']){
-    ctx.save();
-    ctx.globalAlpha=.46;
-    ctx.drawImage(art['river-grass'],-50+5*Math.cos(elapsed),933,290,145);
-    ctx.restore();
-  }
-  if(tier.ripple) paint.ripple(tier.ripple[0]*720,tier.ripple[1]*1280,22+elapsed*25%62,.6);
-  const list=p.fishes;
-  if (!list.length) {
-    plate(105,605,510,76);
-    text('在鱼护中选择「入池」放养鱼获',360,643,27);
-  }
-  list.forEach((item,i)=>{
-    const sp=getFishById(item.fishId);
-    const a=elapsed*(.17+sp.speed*.001+i*.005)+i*2.4;
-    const rows=Math.ceil(list.length/2);
-    const crowded=list.length>7;
-    const y=crowded?470+525*(Math.floor(i/2)+.5)/rows+9*Math.sin(a*1.65):
-      489+456*(i+.5)/list.length+28*Math.sin(a*1.65);
-    const x=crowded?200+320*(i%2)+109*Math.sin(a):360+(tier.level?234:196)*Math.sin(a);
-    const w=Math.min(crowded?102:158,60+sp.sizePx*1.5+Math.sqrt(item.weight)*5);
-    const cos=Math.cos(a);
-    const dir=Math.sign(cos)*Math.min(1,Math.abs(cos)*5);
-    fishArt(item.fishId,item.variant,x,y,w,dir,elapsed*3+i);
-    buttons.push({x:x-w/2,y:y-42,w,h:84,run:()=>tip(nameOf(item)+'  ·  '+item.weight+' 斤')});
-  });
-  if(show('pond_lotus') && art['pond-lotus']) ctx.drawImage(art['pond-lotus'],493,406+4*Math.sin(elapsed),182,91);
-  if(show('pond_lamp') && art['pond-lamp']){
-    ctx.drawImage(art['pond-lamp'],516,944,225,206);
-    paint.glow(625,1018,57+6*Math.sin(elapsed*2),'rgba(255,181,66,.9)');
-  }
-  plate(26,56,336,74);
-  text(tier.name+'  ·  '+list.length+'/'+sm.getPondCapacity()+' 尾',194,93);
-  action('布置与扩建',456,52,236,82,()=>open('garden'),true);
-  action('回镇',28,1144,184,82,town);
-  action('鱼护放养',234,1144,252,82,()=>open('bag'),true);
-  action('池鱼',508,1144,184,82,()=>open('pool'));
-}
+const courtyard=require('./pond.js')({ctx,sm,art,paint,fishArt,text,plate,action,
+  hit:(x,y,w,h,run)=>buttons.push({x,y,w,h,run}),open,tip,town,deep,gold,paper});
 function garden() {
   const p=state.pond, check=sm.checkPondUpgradeStatus();
   const next=check.nextTier;
@@ -561,7 +553,7 @@ function inventory(pool,recipient=null) {
   list.slice(page*6,page*6+6).forEach((item,i)=>{
     const y = 262+i*128, id = item.instanceId;
     fishArt(item.fishId,item.variant,103,y+54,104);
-    text(nameOf(item),265,y+34,25,paper,212);
+    text(pool&&item.nickname?item.nickname:nameOf(item),265,y+34,25,paper,212);
     text(item.weight+' 斤 · '+item.price+' 文',265,y+77,23,gold,210);
     if(recipient){
       const label=item.protected?'受保护':recipient.favoriteFishIds.includes(item.fishId)?'偏爱 · 赠送':'赠送';
@@ -577,6 +569,7 @@ function inventory(pool,recipient=null) {
       return;
     }
     if (pool) {
+      buttons.push({x:42,y,w:330,h:112,run:()=>courtyard.inspect(id)});
       action('移回鱼护',386,y+14,158,76,()=>tip(sm.moveFishFromPond(id,'backpack').msg||'已移回鱼护'));
       action('存箱',555,y+14,107,76,()=>tip(sm.moveFishFromPond(id,'storage').msg||'已存入背箱'));
       return;
@@ -976,15 +969,16 @@ function draw() {
   if (scene==='cover') cover();
   if (scene==='river') river();
   if (scene==='town') village();
-  if (scene==='pond') pond();
+  if (scene==='pond') courtyard.draw(elapsed);
   if (panel) sheet();
+  if (scene==='pond' && courtyard.hidden()){ctx.restore();return;}
   if (!panel && pictures.failed.size && (scene!=='river'||sim.phase==='IDLE')) {
     const first=pictures.failed.keys().next().value;
-    action('0.5.5 · '+pictures.failed.size+' 张未加载 · '+first+' · 点此重试',93,797,534,75,()=>pictures.retry());
+    action('0.5.6 · '+pictures.failed.size+' 张未加载 · '+first+' · 点此重试',93,797,534,75,()=>pictures.retry());
   }
   ctx.restore();
   if (storageError || (message && until>elapsed)) {
-    const y = scene==='town' && shopKeys[panel] && !conversation ? 263 : panel ? 1210 : scene==='river' && sim.phase==='RESULT' ? 220 : 742;
+    const y = scene==='pond' && !panel ? 1010 : scene==='town' && shopKeys[panel] && !conversation ? 263 : panel ? 1210 : scene==='river' && sim.phase==='RESULT' ? 220 : 742;
     plate(62,y-39,596,78);
     text(storageError?'存档读写失败，请检查本地存储':message,360,y,26,gold,556);
   }
@@ -998,7 +992,7 @@ wx.onTouchStart(e => {
   const hit=buttons.find(b=>x>=b.x && x<=b.x+b.w && y>=b.y && y<=b.y+b.h);
   finger={id:t.identifier,start:x,startY:y,last:x,phase:sim.phase,at:Date.now(),moved:false,drag:!hit && !panel && scene==='river' && y<1004};
   if (hit) {
-    hit.run();
+    hit.run({x,y});
     if (sim.phase==='IDLE') onHook=null;
     draw();
   }
@@ -1036,7 +1030,7 @@ wx.onTouchEnd(e => {
   release();
 });
 wx.onTouchCancel(release);
-wx.onHide(() => { paused = true; release(); save(); syncSound(); });
+wx.onHide(() => { courtyard.stopEditing(); paused = true; release(); save(); syncSound(); });
 wx.onShow(() => { time = 0; paused = false; syncSound(); });
 function frame() {
   if (!paused) {

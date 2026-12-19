@@ -26,7 +26,7 @@ module.exports=function createLoader(host,art) {
       active--;
       if(error){
         failed.set(job.id,job.stem);
-        console.warn('[沧澜 0.5.5] 图片加载失败',path||job.stem,error);
+        console.warn('[沧澜 0.5.6] 图片加载失败',path||job.stem,error);
       } else {
         failed.delete(job.id);
         art[job.id]=image;
