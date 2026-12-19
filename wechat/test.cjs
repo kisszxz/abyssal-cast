@@ -590,3 +590,56 @@ assert.equal(home.state.pond.fishes.length,0);
 const recovered=restart().state.storage.find(i=>i.instanceId===pet.instanceId);
 assert.ok(recovered.protected&&recovered.nickname===pet.nickname);
 console.log('OK: four forms and seals, record delta, tap fish, rename and rollback, quiet view, free feeding, storage reload');
+
+// Codex navigation observes the saved records; no row may award, sell or transfer a fish.
+delete saves[slot];
+const journal=restart();
+function pick(x,y){
+  labels.length=0;drawn.length=0;tap(x,y);
+}
+function sees(label){assert.ok(labels.includes(label),label+' missing: '+labels.join(' / '));}
+pick(360,1170);pick(130,1190);
+sees('鱼谱 0/14');sees('异珍录 0/56');
+assert.ok(drawn.includes('assets/fish/mandarin_fish-ink.png'));
+assert.ok(!labels.includes('桃花鳜鱼'));
+pick(140,590);sees('尚未发现');sees('赤蚯沉饵、灵露玉饵');
+pick(130,181);pick(110,263);sees('1 / 2 页');
+pick(580,1160);sees('2 / 2 页');assert.ok(drawn.includes('marshFish/reed_loach-ink.png'));
+pick(370,182);sees('1 / 8 页');
+for(let i=2;i<=8;i++){pick(580,1160);sees(i+' / 8 页');}
+pick(580,1160);tick();sees('8 / 8 页');
+pick(133,1160);sees('7 / 8 页');
+pick(209,267);sees('已收录 0 / 8  ·  点鱼看详情');
+pick(577,1160);pick(162,363);pick(133,181);sees('2 / 2 页');
+for(const x of [310,410,510,610]){
+  pick(x,268);sees('已收录 0 / 14  ·  点鱼看详情');
+}
+pick(590,185);
+const addForm=(v,w)=>journal.addCatch(getFishById('mandarin_fish'),w,10,v).catchItem;
+const inkPet=addForm('ink',4.45);
+journal.moveFishToPond(inkPet.instanceId,'backpack');
+journal.renamePondFish(inkPet.instanceId,'小墨');
+const extra=addForm('ink',5),lunar=addForm('moon',4);
+journal.toggleFishProtection(extra.instanceId);
+assert.ok(journal.sellCatch(extra.instanceId).ok);
+journal.toggleFishProtection(lunar.instanceId);
+assert.ok(journal.giftFishToNpc('laolu',lunar.instanceId).ok);
+const reopened=restart();
+pick(360,1170);
+const beforeBook=JSON.stringify(reopened.state);
+pick(134,1190);sees('鱼谱 1/14');sees('异珍录 2/56');
+pick(382,185);pick(308,262);sees('别院收藏中');
+pick(120,370);sees('墨染 · 桃花鳜鱼');sees('别院收藏中 · 1 尾  「小墨」');
+assert.ok(labels.some(l=>l.startsWith('最大 5.00 斤   ·   累计 2 尾')));
+assert.ok(labels.some(l=>l.startsWith('首获于 青溪古渡')));
+pick(478,1074);sees('月华 · 桃花鳜鱼');sees('别院暂未放养');
+pick(351,1074);sees('此形态尚未收录');assert.ok(drawn.includes('assets/fish/mandarin_fish-ink.png'));
+pick(116,1074);sees('已发现 2 种异变');
+pick(119,181);sees('已收录 1 / 14  ·  点鱼看详情');
+pick(595,182);assert.equal(JSON.stringify(reopened.state),beforeBook);
+assert.ok(reopened.moveFishFromPond(inkPet.instanceId,'storage').ok);
+pick(132,1185);pick(370,182);pick(130,360);sees('别院暂未放养');
+const oldJournal=JSON.parse(saves[slot]);delete oldJournal.data.variantCodex;
+saves[slot]=JSON.stringify(oldJournal);restart();pick(360,1170);pick(122,1190);
+sees('鱼谱 1/14');sees('异珍录 0/56');
+console.log('OK: two-water codex, filters, locked art, records after sale and gift, exact pond form, legacy slot');

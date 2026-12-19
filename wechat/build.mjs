@@ -59,6 +59,7 @@ async function picture(key,stem){
 for(const key of assets) await picture(key,'assets/'+key);
 write('game.js',fs.readFileSync('wechat/game.js'));
 write('pond.js',fs.readFileSync('wechat/pond.js'));
+write('codex.js',fs.readFileSync('wechat/codex.js'));
 write('paint.js',fs.readFileSync('wechat/paint.js'));
 write('marsh.js',fs.readFileSync('wechat/marsh.js'));
 const packs = {

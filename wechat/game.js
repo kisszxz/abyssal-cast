@@ -13,7 +13,7 @@ const {getWaterById}=require('./src/config/waters.js');
 const {getLuhuaBandByDepth,LUHUA_LEGEND_CONFIG}=require('./src/config/luhua.js');
 const waters=['qingxi','luhua'];
 const species=getFishByWater('qingxi');
-let bookWater='qingxi';
+
 const canvas = wx.createCanvas();
 const info = wx.getWindowInfo ? wx.getWindowInfo() : wx.getSystemInfoSync();
 const ratio = Math.min(2, info.pixelRatio || 1);
@@ -302,10 +302,7 @@ function atlas() {
 function open(name='') {
   if (scene==='town' && shopKeys[name]) loadScenery('shops');
   if(name==='atlas') loadScenery('atlas');
-  if(name==='book') {
-    bookWater=state.currentWaterId;
-    if(bookWater==='luhua') loadScenery('marshFish');
-  }
+  if(name==='book')album.start(state.currentWaterId);
   if(name==='chest' || name==='deposit')loadScenery('marshFish');
   if(name==='bag' && state.backpack.some(item=>getFishById(item.fishId).waterId==='luhua')) loadScenery('marshFish');
   conversation=null;
@@ -466,7 +463,7 @@ function cover() {
   text('一 叶 轻 舟   ·   一 竿 山 海',360,titleY+94,26,art.dawn?ink:gold);
   action(state.currentWaterId==='luhua'?'再 赴 芦 泽':'泛 舟 青 溪',182,1010,356,96,depart,true);
   text('入  镇',360,1172,32,gold);
-  text('v0.5.6',360,1244,20,'#97b4a8');
+  text('v0.5.7',360,1244,20,'#97b4a8');
   for(const a of [212,430]) box(a,1172,78,1,'#ac905e');
   buttons.push({x:244,y:1128,w:232,h:90,run:town});
 }
@@ -595,22 +592,9 @@ function inventory(pool,recipient=null) {
     sellCreel();
   }));
 }
-function book() {
-  const grades={common:'凡品',uncommon:'灵品',rare:'奇珍',boss:'领主',secret:'秘珍'};
-  waters.forEach((id,i)=>action(getWaterById(id).name,72+294*i,252,275,68,()=>{
-    bookWater=id;
-    if(id==='luhua') loadScenery('marshFish');
-  },bookWater===id));
-  getFishByWater(bookWater).forEach((sp,i)=>{
-    const record=state.codex[sp.id], y=378+108*i;
-    plate(56,y-43,164,86,record?'#22504e':'#839f8d','#627c6e',13);
-    fishArt(sp.id,'normal',138,y,148,-1,null,!record);
-    text(record?sp.name:'尚未发现',334,y-20,28);
-    text(grades[sp.rarity]+'  ·  '+sp.minDepth+'–'+sp.maxDepth+' 米',334,y+23,22,gold);
-    text(record?'共 '+record.count+' 尾':'偏爱',562,y-20,23);
-    text(record?'最大 '+record.maxWeight.toFixed(2)+' 斤':BAITS.find(b=>sp.preferredBaits?.includes(b.id))?.name||'香麦面饵',562,y+23,23,gold,190);
-  });
-}
+const album=require('./codex.js')({ctx,sm,waters,fishArt,text,plate,
+  hit:(x,y,w,h,run)=>buttons.push({x,y,w,h,run}),
+  close:()=>open(),loadMarsh:()=>loadScenery('marshFish')});
 function baitShop() {
   BAITS.forEach((b,i)=>{
     const y=266+142*i,n=state.baits[b.id]||0,current=b.id===state.currentBaitId;
@@ -652,9 +636,10 @@ function soundSettings(){
 function sheet() {
   buttons=[];
   box(0,viewTop,720,viewBottom-viewTop,'rgba(0,16,21,.55)');
+  if(panel==='book'){album.draw(elapsed);return;}
   const shop=scene==='town' && !conversation?.gifting && shopKeys[panel];
   if(!shop)plate(24,120,672,1040,'#103536');
-  const titles={chest:'小院背箱',deposit:'随身鱼护',sound:'声音设置',atlas:'山海舆图',garden:'布置与扩建',bag:'随身鱼护',pool:'池中游鱼',book:'山海鱼谱',bait:scene==='town'?'林娘茶楼':'随身鱼饵',gear:'老鲁渔具',boat:'阿木船坊',quests:'今日悬赏'};
+  const titles={chest:'小院背箱',deposit:'随身鱼护',sound:'声音设置',atlas:'山海舆图',garden:'布置与扩建',bag:'随身鱼护',pool:'池中游鱼',bait:scene==='town'?'林娘茶楼':'随身鱼饵',gear:'老鲁渔具',boat:'阿木船坊',quests:'今日悬赏'};
   if(conversation?.gifting) gifts();
   else if(shop){
     shopHeader(shop);
@@ -663,10 +648,9 @@ function sheet() {
     text(titles[panel],176,196,panel==='garden'?32:39,gold);
     if(panel==='bag'&&scene!=='river')action('背箱',343,157,156,76,()=>open('chest'));
     else if(panel==='chest'||panel==='deposit')action(panel==='chest'?'存鱼':'看背箱',343,157,156,76,()=>open(panel==='chest'?'deposit':'chest'));
-    else text(panel==='book'?getFishByWater(bookWater).filter(f=>state.codex[f.id]).length+' / 7':state.gold+' 文',418,196,27);
+    else text(state.gold+' 文',418,196,27);
     action('关闭',532,157,132,76,()=>open());
     if (['bag','pool','deposit','chest'].includes(panel)) inventory(panel==='pool');
-    else if(panel==='book') book();
     else if(panel==='atlas') atlas();
     else if(panel==='sound') soundSettings();
     else if(panel==='bait') baitShop();
@@ -974,7 +958,7 @@ function draw() {
   if (scene==='pond' && courtyard.hidden()){ctx.restore();return;}
   if (!panel && pictures.failed.size && (scene!=='river'||sim.phase==='IDLE')) {
     const first=pictures.failed.keys().next().value;
-    action('0.5.6 · '+pictures.failed.size+' 张未加载 · '+first+' · 点此重试',93,797,534,75,()=>pictures.retry());
+    action('0.5.7 · '+pictures.failed.size+' 张未加载 · '+first+' · 点此重试',93,797,534,75,()=>pictures.retry());
   }
   ctx.restore();
   if (storageError || (message && until>elapsed)) {
