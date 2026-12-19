@@ -2,7 +2,7 @@
 // 仅指向 WebP 线上资源；原始 PNG 不参与部署。后续替换美术或扩展独立水草/岩石素材仅需修改此文件。
 
 // 资源缓存版本号：升级美术包后递增，确保旧客户端刷新立即获取新图
-export const ASSET_CACHE_VERSION = 'v5.3';
+export const ASSET_CACHE_VERSION = 'v6.0';
 
 export function withAssetVersion(src) {
   if (!src || src.startsWith('data:')) return src;
@@ -122,6 +122,21 @@ export const ART_ASSETS = {
         { key: 'lotus', src: './assets/scenes/luhua/lotus.webp', box: [0.73, 0.3, 0.087], anchor: [0.5, 0.5], opacity: 0.94, zGroup: 'surface_mid', floatSurface: true },
       ],
     },
+    // V6 第三章「珊瑚蔚海」独立双底图与五层透明海底装饰配置（源自 manifest.json，严格按渲染顺序排列）
+    shanhu: {
+      referenceFrame: [800, 1240],
+      waterline: 0.3225806451612903,
+      surface: './assets/scenes/shanhu/surface.webp',
+      depth: './assets/scenes/shanhu/depth.webp',
+      hasBuiltInSun: true, // 海面自带太阳和白帆，夜间避免双日月并以夜云压暗原太阳
+      layers: [
+        { key: 'ruins', src: './assets/scenes/shanhu/ruins.webp', box: [0.21, 0.998, 0.57], anchor: [0.5, 1], opacity: 0.71, zGroup: 'underwater_back' },
+        { key: 'fan', src: './assets/scenes/shanhu/fan.webp', box: [0.924, 0.68, 0.305], anchor: [0.5, 1], opacity: 0.79, zGroup: 'underwater_back' },
+        { key: 'reef-left', src: './assets/scenes/shanhu/reef-left.webp', box: [0.044, 0.68, 0.43], anchor: [0.5, 1], opacity: 0.93, zGroup: 'underwater_back' },
+        { key: 'reef-right', src: './assets/scenes/shanhu/reef-right.webp', box: [0.973, 0.735, 0.414], anchor: [0.5, 1], opacity: 0.93, zGroup: 'underwater_back' },
+        { key: 'anemone', src: './assets/scenes/shanhu/anemone.webp', box: [0.065, 0.638, 0.131], anchor: [0.5, 1], opacity: 0.95, zGroup: 'underwater_back', currentSway: true },
+      ],
+    },
   },
 
   // 包 C2 异变专属素材（V3 四色鲤 WebP，原图头朝左，加载后离屏翻转为统一朝右标准）
@@ -163,7 +178,12 @@ export const ART_ASSETS = {
       parallax: 0.18,
       props: { mid: [], fore: [] },
     },
-    shanhu: { backdrop: null, preserveSeabedArt: false, props: { mid: [], fore: [] } },
+    shanhu: {
+      backdrop: './assets/scenes/shanhu/depth.webp',
+      preserveSeabedArt: true,
+      parallax: 0.18,
+      props: { mid: [], fore: [] },
+    },
     chenchuan: { backdrop: null, preserveSeabedArt: false, props: { mid: [], fore: [] } },
     bingyuan: { backdrop: null, preserveSeabedArt: false, props: { mid: [], fore: [] } },
     rongyan: { backdrop: null, preserveSeabedArt: false, props: { mid: [], fore: [] } },
@@ -174,7 +194,7 @@ export const ART_ASSETS = {
   waters: {
     qingxi: { src: './assets/waters/qingxi.webp' },
     luhua: { src: './assets/scenes/luhua/surface.webp' },
-    shanhu: { src: './assets/waters/shanhu.webp' },
+    shanhu: { src: './assets/scenes/shanhu/surface.webp' },
     chenchuan: { src: './assets/waters/chenchuan.webp' },
     bingyuan: { src: './assets/waters/bingyuan.webp' },
     rongyan: { src: './assets/waters/rongyan.webp' },
@@ -218,13 +238,17 @@ export const ART_ASSETS = {
       },
     },
     wave_breaker: {
-      src: './assets/boats/wave_breaker.webp',
-      drawW: 344,
-      waterlineV: 0.84,
-      rodMount: { u: 0.742, v: 0.52 },
+      // 美术名「碧海轻舟」，注册在项目第三章实际船 ID「wave_breaker」（展示名：破浪楼船）
+      src: './assets/scenes/shanhu/boat.webp',
+      drawW: 312,
+      waterlineV: 0.98,
+      needsIndependentAngler: true,
+      seatAnchor: { u: 0.56, v: 0.80 },
+      rodMount: { u: 0.64, v: 0.56 },
       lantern: {
-        center: { u: 0.822, v: 0.44 },
-        glowColor: 'rgba(255, 212, 118, 0.78)',
+        center: { u: 0.93, v: 0.63 },
+        glowColor: 'rgba(255, 178, 92, 0.84)',
+        builtIn: true,
       },
     },
     mist_vessel: {
@@ -347,6 +371,14 @@ export const ART_ASSETS = {
     moon_eel: { facingLeft: true, tailX: 0.42, swimStyle: 'eel', packVersion: 'v5.0' },
     ancient_shadow_catfish: { facingLeft: true, tailX: 0.86, swimStyle: 'heavy', packVersion: 'v5.0' },
     firefly_silk_loach: { facingLeft: true, tailX: 0.65, swimStyle: 'ribbon', packVersion: 'v5.0' },
+    // 珊瑚蔚海 (V6) —— 均 768×384 朝左，附带精准鱼嘴锚点与专属游动方式
+    reef_snapper: { facingLeft: true, tailX: 0.74, mouth: [0.022, 0.58], swimStyle: 'normal', packVersion: 'v6.0' },
+    striped_mackerel: { facingLeft: true, tailX: 0.81, mouth: [0.018, 0.56], swimStyle: 'normal', packVersion: 'v6.0' },
+    azure_grouper: { facingLeft: true, tailX: 0.76, mouth: [0.014, 0.6], swimStyle: 'heavy', packVersion: 'v6.0' },
+    jade_manta: { facingLeft: true, tailX: null, mouth: [0.105, 0.56], swimStyle: 'manta', packVersion: 'v6.0' },
+    golden_tuna: { facingLeft: true, tailX: 0.8, mouth: [0.012, 0.55], swimStyle: 'normal', packVersion: 'v6.0' },
+    blue_marlin_king: { facingLeft: true, tailX: 0.84, mouth: [0.205, 0.5], swimStyle: 'normal', packVersion: 'v6.0' },
+    leafy_seadragon: { facingLeft: true, tailX: 0.55, mouth: [0.007, 0.5], swimStyle: 'seadragon', packVersion: 'v6.0' },
   },
   fishBasePath: './assets/fish',
 };

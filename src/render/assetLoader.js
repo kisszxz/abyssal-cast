@@ -276,18 +276,28 @@ export function getWaterAsset(waterId) {
   return entry.ready && entry.img ? { img: entry.img, meta } : null;
 }
 
-/** 获取已标准化的头朝右基础鱼精灵，返回 { img, meta: { scaleMul, tailAnchor, facingLeft } } */
+/** 获取已标准化的头朝右基础鱼精灵，返回 { img, meta: { scaleMul, tailAnchor, mouthAnchor, facingLeft } } */
 export function getFishAsset(fishId) {
   const meta = fishManifest[fishId];
   if (!meta) return null;
   const entry = loadOne(`fish:${fishId}`, meta.src);
   if (!entry.ready || !entry.img || entry.failed) return null;
   const normImg = getNormalizedFishImage(fishId, entry.img, meta);
-  // 翻转后，头在右 (+X)，尾根在左 (0..1，越接近 0 越靠尾尖)
-  const tailAnchor = meta.facingLeft ? Math.max(0.12, Math.min(0.45, 1 - (meta.tailX ?? 0.78))) : meta.tailX ?? 0.24;
+  // 翻转后，头在右 (+X)，尾根在左 (0..1，越接近 0 越靠尾尖；tailX===null 表示胸鳍波浪游动如鬼蝠鲼)
+  const tailAnchor =
+    meta.tailX === null
+      ? null
+      : meta.facingLeft
+        ? Math.max(0.12, Math.min(0.45, 1 - (meta.tailX ?? 0.78)))
+        : meta.tailX ?? 0.24;
+  // 鱼嘴坐标同步镜像修正（头朝右标准图内比例 0..1）
+  const rawMouth = Array.isArray(meta.mouth) && meta.mouth.length === 2 ? meta.mouth : null;
+  const mouthAnchor = rawMouth
+    ? [meta.facingLeft ? 1 - rawMouth[0] : rawMouth[0], rawMouth[1]]
+    : [0.94, 0.5];
   return {
     img: normImg,
-    meta: { ...meta, tailAnchor },
+    meta: { ...meta, tailAnchor, mouthAnchor },
   };
 }
 

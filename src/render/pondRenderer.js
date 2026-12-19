@@ -406,6 +406,35 @@ export class PondRenderer {
       return;
     }
 
+    // 翠翼鬼蝠鲼：胸鳍波动滑翔
+    if (swimStyle === 'manta' || tailAnchor === null) {
+      const slices = perfProfile.lowPower ? 5 : 8;
+      const shSlice = srcH / slices;
+      const xStart = -drawW * 0.5;
+      const yStart = -drawH * 0.5;
+      for (let i = 0; i < slices; i++) {
+        const v = (i + 0.5) / slices;
+        const wingDist = Math.abs(v - 0.5) * 2;
+        const waveY = Math.sin(tailPhase * 0.7 - wingDist * 2.1) * wingDist * drawH * 0.1;
+        const sy = Math.max(0, i * shSlice - (i > 0 ? 0.9 : 0));
+        const sHeight = Math.min(srcH - sy, shSlice + (i > 0 ? 1.8 : 0.9));
+        const dy = yStart + (sy / srcH) * drawH;
+        const dHeight = (sHeight / srcH) * drawH;
+        ctx.drawImage(img, 0, sy, srcW, sHeight, xStart, dy + waveY, drawW, dHeight);
+      }
+      return;
+    }
+
+    // 叶影海龙：轻柔起伏
+    if (swimStyle === 'seadragon') {
+      ctx.save();
+      ctx.translate(0, Math.sin(tailPhase * 0.55) * drawH * 0.08);
+      ctx.rotate(Math.sin(tailPhase * 0.42) * 0.05);
+      ctx.drawImage(img, -drawW * 0.5, -drawH * 0.5, drawW, drawH);
+      ctx.restore();
+      return;
+    }
+
     // 20 尾同屏时将切片收敛为 6（低性能 5），帧开销减半同时保持柔顺摆尾
     const slices = perfProfile.lowPower ? 5 : actorCount >= 12 ? 6 : 10;
     const sw = srcW / slices;

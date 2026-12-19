@@ -1,12 +1,13 @@
 import { BAITS } from './config/items.js';
 import { getFishById, getFishByWater } from './config/fish.js';
-import { ART_PALETTE } from './config/artAssets.js';
+import { ART_ASSETS, ART_PALETTE } from './config/artAssets.js';
 import { WEATHERS } from './config/weather.js';
 import {
   LUHUA_FIREFLY_CONFIG,
   LUHUA_LEGEND_CONFIG,
   getLuhuaBandByDepth,
 } from './config/luhua.js';
+import { drift as shanhuDrift, SHANHU_CURRENT_CONFIG } from './config/shanhu.js';
 import {
   SPECIAL_VARIANT_IDS,
   pickVariant,
@@ -812,8 +813,14 @@ sm.subscribe(() => {
 
 // ---- Main Loop ----
 let lastTs = performance.now();
+document.addEventListener('visibilitychange', () => {
+  // 后台切回时清零帧时间差，防止洋流漂移或物理步长跳变
+  if (!document.hidden) {
+    lastTs = performance.now();
+  }
+});
 function loop(ts) {
-  const dt = (ts - lastTs) / 1000;
+  const dt = Math.min(0.05, Math.max(0, (ts - lastTs) / 1000));
   lastTs = ts;
   perfProfile.sampleFrame(dt);
 
@@ -1641,6 +1648,97 @@ window.__omGame = {
         );
       })(),
       detail: 'luhua-bands + no-qingxi-override + firefly-charge/hit/miss/dawn/no-farm + old-tree-legend&linniang',
+    };
+
+    checks.shanhuV6CurrentAndSpecials = {
+      pass: (() => {
+        // 1. current.mjs 精确边界与 7m/s 8.4% 验证
+        const zeroOutOfBand = [0, 14, 15, 32, 40, 50].every((z) => shanhuDrift(z, 0.016, 800, 1) === 0);
+        let acc = 0;
+        for (let n = 0; n < 7 * 60; n++) acc += shanhuDrift((n * 7) / 60, 1 / 60, 800, 1);
+        const exact84 = Math.abs(acc / 800 - 0.084) < 0.0005;
+
+        // 2. 第三章 shanhu 自由下沉触发定向漂移、严格封顶 ±10% 屏宽、悬停停止、收回/断线清零；前两章零漂移
+        const ssm = new GameStateManager({ persist: false });
+        ssm.state.boatLevel = 2;
+        ssm.state.rodLevel = 3;
+        ssm.state.baits.shrimp_bait = 10;
+        ssm.state.currentBaitId = 'shrimp_bait';
+        ssm.selectWater('shanhu');
+        const ssim = new FishingSimulation(ssm, noopAudio);
+        ssim.shanhuCurrentDir = 1;
+        ssim.swimmers = [];
+        ssim.castLine();
+        const startX = ssim.hookX;
+        for (let i = 0; i < 240; i++) {
+          if (ssim.phase !== 'SINKING') break;
+          ssim.update(1 / 30);
+        }
+        const driftedRight = ssim.hookX > startX + 36 && ssim.hookX <= startX + STAGE_W * SHANHU_CURRENT_CONFIG.maxAccumRatio + 1;
+        const hoverXBefore = ssim.hookX;
+        ssim.phase = 'HOVERING';
+        for (let i = 0; i < 20; i++) ssim.update(1 / 30);
+        const hoverStopsDrift = Math.abs(ssim.hookX - hoverXBefore) < 0.001;
+        ssim.cancelCast();
+        const resetOnCancel = ssim.shanhuDriftAccumPx === 0;
+
+        // 第一、二章零洋流验证
+        ssm.selectWater('qingxi');
+        const qsim = new FishingSimulation(ssm, noopAudio);
+        qsim.swimmers = [];
+        qsim.castLine();
+        const qStart = qsim.hookX;
+        for (let i = 0; i < 90; i++) qsim.update(1 / 30);
+        const qingxiZeroDrift = Math.abs(qsim.hookX - qStart) < 0.001;
+
+        ssm.selectWater('luhua');
+        const lsim2 = new FishingSimulation(ssm, noopAudio);
+        lsim2.swimmers = [];
+        lsim2.boatX = 520;
+        lsim2.castLine();
+        const lStart = lsim2.hookX;
+        for (let i = 0; i < 90; i++) lsim2.update(1 / 30);
+        const luhuaZeroDrift = Math.abs(lsim2.hookX - lStart) < 0.001;
+
+        // 3. 剑鱼领主跃水演出（不断线、不改时限）与 7 种鱼 V6 元数据完备性
+        ssm.selectWater('shanhu');
+        ssim.populateWater();
+        const marlinSp = getFishById('blue_marlin_king');
+        ssim.activeSwimmer = ssim.makeSwimmer(marlinSp, true);
+        ssim.biteElapsed = 0.5;
+        ssim.startFight();
+        const origLimit = ssim.fightTimeLimitSec;
+        ssim.fightProgress = 45;
+        ssim.updateFight(0.05);
+        const marlinBreached = Boolean(ssim.marlinBreach && ssim.phase === 'FIGHT' && ssim.fightTimeLimitSec === origLimit);
+
+        const shanhuFishIds = [
+          'reef_snapper',
+          'striped_mackerel',
+          'azure_grouper',
+          'jade_manta',
+          'golden_tuna',
+          'blue_marlin_king',
+          'leafy_seadragon',
+        ];
+        const all7MetaOk = shanhuFishIds.every((id) => {
+          const m = ART_ASSETS.fishSpriteMeta?.[id];
+          return Boolean(m && m.packVersion === 'v6.0' && m.facingLeft && Array.isArray(m.mouth));
+        });
+
+        return Boolean(
+          zeroOutOfBand &&
+            exact84 &&
+            driftedRight &&
+            hoverStopsDrift &&
+            resetOnCancel &&
+            qingxiZeroDrift &&
+            luhuaZeroDrift &&
+            marlinBreached &&
+            all7MetaOk
+        );
+      })(),
+      detail: 'current-drift + 10%-cap + ch1/2-zero-drift + marlin-breach + 7-v6-fish-meta',
     };
 
     return checks;

@@ -4,6 +4,7 @@ import { getBaitById } from '../config/items.js';
 import { pickRandomWeather, WEATHERS } from '../config/weather.js';
 import { pickVariant, isSpecialVariant, getVariantMeta, normalizeVariant } from '../config/variants.js';
 import { LUHUA_FIREFLY_CONFIG, LUHUA_LEGEND_CONFIG } from '../config/luhua.js';
+import { drift as shanhuCurrentDrift, SHANHU_CURRENT_CONFIG, SHANHU_SPECIAL_CONFIG } from '../config/shanhu.js';
 
 export const STAGE_W = 720;
 export const STAGE_H = 1280;
@@ -73,6 +74,12 @@ export class FishingSimulation {
     this.fireflyEvent = null; // { state: 'CANDIDATE'|'ACTIVE', x, ttl, charge, cycleKey, hitRadius, boostedSpawnsLeft }
     this.luhuaLegendTriggeredThisTrip = false;
     this.siltPlumeTimer = 0; // 左下暗洞口泥沙扬起持续时长
+
+    // V6 珊瑚蔚海专属洋流与领主跃水演出状态
+    this.shanhuCurrentDir = 1; // 每次出航固定 +1(向右) 或 -1(向左)
+    this.shanhuDriftAccumPx = 0; // 单竿累积洋流漂移（限制在 ±10% 可玩宽，收回/断线/切图/下竿清零）
+    this.marlinBreach = null; // { elapsed, duration, peakPx }
+    this.marlinBreachTriggered = false;
 
     // Fish silhouettes, glowing Hotspot (灵泉鱼窝), & Underwater Treasures (沉水奇遇)
     this.swimmers = [];
@@ -176,6 +183,18 @@ export class FishingSimulation {
     this.inFireflyCast = false;
     this.luhuaLegendTriggeredThisTrip = false;
     this.siltPlumeTimer = 0;
+    // V6 珊瑚蔚海：每次出航固定流向，切图与新出航清零累积漂移与跃水状态
+    this.shanhuCurrentDir = Math.random() < 0.5 ? 1 : -1;
+    this.shanhuDriftAccumPx = 0;
+    this.marlinBreach = null;
+    this.marlinBreachTriggered = false;
+    if (water.id === 'shanhu') {
+      if (!this.sm.state.uiFlags) this.sm.state.uiFlags = {};
+      if (!this.sm.state.uiFlags.shanhuCurrentHintShown) {
+        this.sm.state.uiFlags.shanhuCurrentHintShown = true;
+        this.onToast?.(SHANHU_CURRENT_CONFIG.firstHint);
+      }
+    }
     this.leviathanCooldown =
       this.weather?.id === 'dusk' || this.weather?.id === 'night'
         ? 14 + Math.random() * 12
@@ -636,7 +655,12 @@ export class FishingSimulation {
   makeSwimmer(species, randomX = false, variantOverride = null, extraVariantModifiers = null) {
     const dir = Math.random() < 0.5 ? 1 : -1;
     const depth = species.minDepth + Math.random() * (species.maxDepth - species.minDepth);
-    const x = randomX ? 90 + Math.random() * (WORLD_W - 180) : dir === 1 ? -90 : WORLD_W + 90;
+    let x = randomX ? 90 + Math.random() * (WORLD_W - 180) : dir === 1 ? -90 : WORLD_W + 90;
+    // 叶影海龙满足原刷新条件时，偏爱在右侧海扇附近缓游
+    if (species.id === 'leafy_seadragon' && randomX) {
+      const [fxMin, fxMax] = SHANHU_SPECIAL_CONFIG.seadragonFanXRange;
+      x = fxMin + Math.random() * (fxMax - fxMin);
+    }
     // 铁律：每条新鱼仅在首次创建时抽取一次 variant 并永久绑定
     const baseMod = this.getVariantModifiers();
     const mergedMod = baseMod || extraVariantModifiers;
@@ -741,6 +765,9 @@ export class FishingSimulation {
       this.boatThrottle = 0;
       this.joystickVisual = null;
       this.weedTangled = false;
+      this.shanhuDriftAccumPx = 0;
+      this.marlinBreach = null;
+      this.marlinBreachTriggered = false;
       this.activeSwimmer = null;
       this.holdingInput = false;
     }
@@ -761,6 +788,9 @@ export class FishingSimulation {
     this.hookCastX = this.getCastDropX();
     this.hookX = this.hookCastX;
     this.weedTangled = false;
+    this.shanhuDriftAccumPx = 0;
+    this.marlinBreach = null;
+    this.marlinBreachTriggered = false;
     this.activeSwimmer = null;
     this.lastResult = null;
     // 提前抛竿打断候选萤火蓄力（仅重置蓄力，不移除候选点）
@@ -927,7 +957,28 @@ export class FishingSimulation {
         }
       }
 
-      // Sea current drift
+      // V6 第三章「珊瑚蔚海」专属洋流漂移（仅 shanhu 且自由下沉 SINKING 生效；固定子步、±10% 屏宽封顶、边界留钩宽）
+      if (water.id === 'shanhu' && mech.shanhuCurrent) {
+        const subStep = SHANHU_CURRENT_CONFIG.substepSec;
+        const maxAccum = STAGE_W * SHANHU_CURRENT_CONFIG.maxAccumRatio;
+        let rem = dt;
+        let simDepth = this.hookDepth;
+        while (rem > 1e-6) {
+          const stepDt = Math.min(subStep, rem);
+          const rawDx =
+            shanhuCurrentDrift(simDepth, stepDt, STAGE_W, this.shanhuCurrentDir) * SHANHU_CURRENT_CONFIG.rateScale;
+          if (rawDx !== 0) {
+            const nextAccum = Math.max(-maxAccum, Math.min(maxAccum, this.shanhuDriftAccumPx + rawDx));
+            const appliedDx = nextAccum - this.shanhuDriftAccumPx;
+            this.shanhuDriftAccumPx = nextAccum;
+            this.hookX += appliedDx;
+          }
+          simDepth += sinkRate * stepDt;
+          rem -= stepDt;
+        }
+      }
+
+      // Sea current drift (Chapters 5 & 7 generic oscillation; Chapters 1 & 2 have no current)
       if (mech.currentStrength && this.hookDepth > water.maxDepth * 0.2) {
         const drift = Math.sin(this.time * 0.85) * mech.currentStrength * dt;
         this.hookX += drift;
@@ -935,8 +986,9 @@ export class FishingSimulation {
 
       // Keyboard hook steering during SINKING (touch/mouse drag uses direct 1:1 nudgeHookX!)
       const steerSpeed = tuning.hookSteerSpeedPx;
-      const minX = Math.max(60, this.hookCastX - tuning.hookSteerMaxOffsetPx);
-      const maxX = Math.min(WORLD_W - 60, this.hookCastX + tuning.hookSteerMaxOffsetPx);
+      const edgePad = water.id === 'shanhu' ? SHANHU_CURRENT_CONFIG.edgeMarginPx : 0;
+      const minX = Math.max(60 + edgePad, this.hookCastX - tuning.hookSteerMaxOffsetPx);
+      const maxX = Math.min(WORLD_W - 60 - edgePad, this.hookCastX + tuning.hookSteerMaxOffsetPx);
       if (this.steerKeyDir !== 0) {
         this.hookX += this.steerKeyDir * steerSpeed * dt;
       }
@@ -1239,6 +1291,33 @@ export class FishingSimulation {
       return;
     }
 
+    // V6 剑鱼领主「裂浪蓝鳍剑鱼」满足原有领主搏鱼条件时做一次短跃水演出（不断线、不改原张力与操作窗口）
+    if (
+      sp.id === 'blue_marlin_king' &&
+      !this.marlinBreachTriggered &&
+      this.fightProgress >= SHANHU_SPECIAL_CONFIG.marlinBreachProgress * 100
+    ) {
+      this.marlinBreachTriggered = true;
+      this.marlinBreach = {
+        elapsed: 0,
+        duration: SHANHU_SPECIAL_CONFIG.marlinBreachDurationSec,
+        peakPx: SHANHU_SPECIAL_CONFIG.marlinBreachPeakPx,
+      };
+      this.spawnSplash(this.hookX, WATER_SURFACE_Y, 22);
+      this.spawnRipple(this.hookX, WATER_SURFACE_Y, '#b6f2ff', 92);
+      this.spawnPopup(this.hookX, WATER_SURFACE_Y - 56, '裂浪跃水 · 稳握鱼竿', '#a8e6ff');
+      this.triggerShake(6, 0.22);
+      this.audio.playSurge();
+    }
+    if (this.marlinBreach) {
+      this.marlinBreach.elapsed += dt;
+      if (this.marlinBreach.elapsed >= this.marlinBreach.duration) {
+        this.spawnSplash(this.hookX, WATER_SURFACE_Y, 16);
+        this.spawnRipple(this.hookX, WATER_SURFACE_Y, '#bfefff', 76);
+        this.marlinBreach = null;
+      }
+    }
+
     // Boss / Mythic / Secret: Last-Stand Surge at 72% progress (濒水绝命挣扎!)
     if (isApex && !this.lastStandTriggered && this.fightProgress >= 72 && this.fishIntent !== 'SURGE') {
       this.lastStandTriggered = true;
@@ -1460,6 +1539,9 @@ export class FishingSimulation {
     this.resultTimer = 2.0;
     this.holdingInput = false;
     this.hookDepth = 0;
+    this.shanhuDriftAccumPx = 0;
+    this.marlinBreach = null;
+    this.marlinBreachTriggered = false;
     this.activeSwimmer = null;
     this.triggerShake(11, 0.3);
     this.audio.playSnap();
@@ -1488,6 +1570,9 @@ export class FishingSimulation {
     this.resultTimer = 2.0;
     this.holdingInput = false;
     this.hookDepth = 0;
+    this.shanhuDriftAccumPx = 0;
+    this.marlinBreach = null;
+    this.marlinBreachTriggered = false;
     this.activeSwimmer = null;
     this.audio.playEscape();
 

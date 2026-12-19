@@ -82,13 +82,13 @@ export const WATERS = [
     requiredBoatLevel: 2,
     unlockedByDefault: false,
     mechanics: {
-      currentStrength: 32, // horizontal drift px/s oscillation
+      shanhuCurrent: true, // V6 第三章专属洋流：15–32m 自由下沉时借流漂移（前两章无洋流）
     },
-    description: '碧波万顷与暗流涌动的珊瑚海域，洋流会横向推动鱼饵，剑鱼王巡游其间。',
+    description: '碧波万顷与暗流涌动的珊瑚海域，15–32 米珊瑚层有定向洋流，剑鱼王巡游其间。',
     layers: [
-      { id: 'shallow', name: '晴礁层', minM: 0, maxM: 16 },
-      { id: 'mid', name: '碧流层', minM: 16, maxM: 34 },
-      { id: 'deep', name: '蔚渊层', minM: 34, maxM: 50 },
+      { id: 'shallow', name: '琉光层', minM: 0, maxM: 15 },
+      { id: 'mid', name: '珊瑚层', minM: 15, maxM: 32 },
+      { id: 'deep', name: '沧蓝层', minM: 32, maxM: 50 },
     ],
     palette: {
       skyTop: '#8dbcd0',

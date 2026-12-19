@@ -106,6 +106,10 @@ export class CanvasRenderer {
     if (water.id === 'luhua') {
       drawBankPondweeds(ctx, STAGE_W, WATER_SURFACE_Y, STAGE_H - WATER_SURFACE_Y, t);
     }
+    // 3d. V6 珊瑚蔚海 15–32m 洋流浮游微粒示意（抛竿前即可清晰预判流向）
+    if (water.id === 'shanhu') {
+      this.drawShanhuCurrentMotes(ctx, water, t);
+    }
 
     // 4. 远/中景水下悬浮颗粒
     this.drawUnderwaterDust(ctx, water, t, camX);
@@ -170,6 +174,18 @@ export class CanvasRenderer {
 
       ctx.save();
       ctx.drawImage(img, sx, 0, drawW, drawH);
+
+      // V6 珊瑚蔚海海面自带太阳与白帆：星夜时以深海夜云柔和压暗原太阳，避免昼日与星月并存
+      if (water.id === 'shanhu' && this.sim.weather?.id === 'night') {
+        const sunX = sx + drawW * 0.185;
+        const sunY = drawH * 0.34;
+        const veil = ctx.createRadialGradient(sunX, sunY, 10, sunX, sunY, drawW * 0.24);
+        veil.addColorStop(0, 'rgba(14, 30, 56, 0.88)');
+        veil.addColorStop(0.55, 'rgba(16, 34, 62, 0.52)');
+        veil.addColorStop(1, 'rgba(16, 34, 62, 0)');
+        ctx.fillStyle = veil;
+        ctx.fillRect(0, 0, STAGE_W, drawH);
+      }
 
       // 与水线自然柔化衔接
       const mist = ctx.createLinearGradient(0, WATER_SURFACE_Y - 34, 0, WATER_SURFACE_Y + 8);
@@ -643,6 +659,10 @@ export class CanvasRenderer {
         // 枯荷低频上下轻浮
         py += Math.sin(t * 1.1) * 3.2;
         rot = Math.sin(t * 0.8 + 0.5) * 0.02;
+      } else if (layer.currentSway && !perfProfile.lowPower && !perfProfile.reducedMotion) {
+        // V6 珊瑚蔚海：海葵触手随当前洋流方向轻柔摆动
+        const cDir = this.sim.shanhuCurrentDir || 1;
+        rot = cDir * 0.032 + Math.sin(t * 1.85) * 0.034;
       }
 
       ctx.save();
@@ -657,6 +677,31 @@ export class CanvasRenderer {
       ctx.drawImage(img, -ax * drawW, -ay * drawH, drawW, drawH);
       ctx.restore();
     }
+  }
+
+  /** V6 珊瑚蔚海 15–32m 珊瑚层洋流浮游微粒（抛竿前即清晰示意流向，不新增常驻控件） */
+  drawShanhuCurrentMotes(ctx, water, t) {
+    const dir = this.sim.shanhuCurrentDir || 1;
+    const count = perfProfile.lowPower ? 24 : 52;
+    const maxD = water.maxDepth || 50;
+    const moveT = perfProfile.reducedMotion ? 0 : t;
+
+    ctx.save();
+    ctx.lineWidth = 1.8;
+    ctx.lineCap = 'round';
+    for (let j = 0; j < count; j++) {
+      const m = 15 + ((j * 107) % 170) / 10; // 15..32m 珊瑚洋流带
+      const x = (((j * 113 + moveT * dir * 34) % STAGE_W) + STAGE_W) % STAGE_W;
+      const y = depthToY(m, maxD) + Math.sin(moveT * 1.1 + j) * 3.6;
+      const len = (j % 4 + 2) * dir * 3.1;
+      const alpha = 0.22 + (j % 3) * 0.08;
+      ctx.strokeStyle = `rgba(182, 250, 255, ${alpha.toFixed(2)})`;
+      ctx.beginPath();
+      ctx.moveTo(x, y);
+      ctx.lineTo(x + len, y - 0.8);
+      ctx.stroke();
+    }
+    ctx.restore();
   }
 
   /** V5 专属玩法「萤火聚灵」世界空间流萤群与光柱 */
@@ -1537,6 +1582,8 @@ export class CanvasRenderer {
     const maxD = water.maxDepth;
     const camX = this.sim.cameraX;
     const codex = this.sm.state.codex || {};
+    this.activeHookMouthX = null;
+    this.activeHookMouthY = null;
 
     for (const sw of this.sim.swimmers) {
       if (sw.x < camX - 150 || sw.x > camX + STAGE_W + 150) continue;
@@ -1551,15 +1598,39 @@ export class CanvasRenderer {
       const isBoss = sp.rarity === 'boss' || isMythic;
       const isRare = sp.rarity === 'rare';
       const isActiveFight = this.sim.phase === 'FIGHT' && sw === this.sim.activeSwimmer;
+      const isActiveBite = this.sim.phase === 'BITE' && sw === this.sim.activeSwimmer;
       const depthRatio = Math.max(0, Math.min(1, sw.depth / maxD));
       const isUndiscoveredSpecies = sp.rarity !== 'common' && !codex[sp.id] && !isActiveFight;
       // 未发现的异变也保留水下剪影悬念，仅透出一缕克制的异变灵韵，首次捕获后才在水下展露真容
       const isUndiscoveredVariant = isVar && !this.sm.hasVariantRecord(sp.id, variant) && !isActiveFight;
       const isUndiscoveredMystery = isUndiscoveredSpecies || isUndiscoveredVariant;
 
+      // V6 剑鱼领主短跃水演出（不断线、不改张力与窗口）
+      let drawY = y;
+      let breachPitch = 0;
+      if (isActiveFight && sp.id === 'blue_marlin_king' && this.sim.marlinBreach) {
+        const mb = this.sim.marlinBreach;
+        const p = Math.max(0, Math.min(1, mb.elapsed / Math.max(0.01, mb.duration)));
+        const arc = Math.sin(p * Math.PI);
+        drawY = y * (1 - arc) + (WATER_SURFACE_Y - mb.peakPx) * arc;
+        breachPitch = -Math.cos(p * Math.PI) * 0.36;
+      }
+
+      // V6 叶影海龙贴海扇伪装（偶尔逆流露出淡金叶缘，绝不完全隐形）
+      let seadragonCamoAlpha = 1;
+      let seadragonRimReveal = false;
+      if (sp.id === 'leafy_seadragon' && !isActiveFight && !isActiveBite) {
+        const againstCurrent = sw.dir !== (this.sim.shanhuCurrentDir || 1);
+        const revealWave = 0.5 + 0.5 * Math.sin(t * 1.45 + (sw.glintSeed || 0));
+        seadragonRimReveal = againstCurrent && revealWave > 0.52;
+        seadragonCamoAlpha = seadragonRimReveal ? 0.9 : 0.62 + revealWave * 0.16;
+      }
+
       ctx.save();
-      ctx.translate(sw.x, y);
+      ctx.translate(sw.x, drawY);
       ctx.scale(sw.dir, 1);
+      if (breachPitch) ctx.rotate(breachPitch);
+      if (seadragonCamoAlpha < 1) ctx.globalAlpha *= seadragonCamoAlpha;
 
       // 灵气光晕（未发现异变/稀有鱼透出克制征兆，保留悬念）
       if (isVar || isSecret || isBoss || isRare || (isActiveFight && this.sim.fishIntent === 'EXHAUSTED')) {
@@ -1604,6 +1675,32 @@ export class CanvasRenderer {
         const natH = img.naturalHeight || img.height || 1;
         const drawW = sp.sizePx * (meta.scaleMul || 2.35);
         const drawH = drawW * (natH / natW);
+
+        // 记录咬钩/搏鱼中鱼嘴的精确世界坐标（剑鱼钩点在长吻下方，镜像同步修正）
+        if (isActiveFight || isActiveBite) {
+          const [mx, my] = meta.mouthAnchor || [0.94, 0.5];
+          const localMx = (mx - 0.5) * drawW;
+          const localMy = (my - 0.5) * drawH;
+          const cosB = Math.cos(breachPitch);
+          const sinB = Math.sin(breachPitch);
+          const rotX = localMx * cosB - localMy * sinB;
+          const rotY = localMx * sinB + localMy * cosB;
+          this.activeHookMouthX = sw.x + sw.dir * rotX;
+          this.activeHookMouthY = drawY + rotY;
+        }
+
+        // 叶影海龙逆流露出叶缘时的柔和淡金叶晕
+        if (seadragonRimReveal && !perfProfile.lowPower) {
+          ctx.save();
+          const rim = ctx.createRadialGradient(0, 0, drawW * 0.1, 0, 0, drawW * 0.52);
+          rim.addColorStop(0, 'rgba(232, 214, 134, 0.24)');
+          rim.addColorStop(1, 'rgba(232, 214, 134, 0)');
+          ctx.fillStyle = rim;
+          ctx.beginPath();
+          ctx.ellipse(0, 0, drawW * 0.52, drawH * 0.45, 0, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.restore();
+        }
 
         if (isUndiscoveredMystery) {
           // 剪影墨青随水深自然过渡（浅/中/深三阶缓存），使用整尾连续轮廓绘制彻底消除分片竖缝，且不泄露未解锁形态
@@ -1723,6 +1820,37 @@ export class CanvasRenderer {
       return;
     }
 
+    // 翠翼鬼蝠鲼：胸鳍波浪舒展滑翔（tailAnchor === null / swimStyle === 'manta'）
+    if (swimStyle === 'manta' || tailAnchor === null) {
+      const slices = perfProfile.lowPower ? 6 : 10;
+      const shSlice = srcH / slices;
+      const xStart = -drawW * 0.5;
+      const yStart = -drawH * 0.5;
+      for (let i = 0; i < slices; i++) {
+        const v = (i + 0.5) / slices;
+        const wingDist = Math.abs(v - 0.5) * 2; // 0 = 躯干中轴, 1 = 翼尖
+        const waveY = Math.sin(tailPhase * 0.72 - wingDist * 2.2) * wingDist * drawH * 0.11;
+        const sy = Math.max(0, i * shSlice - (i > 0 ? 0.9 : 0));
+        const sHeight = Math.min(srcH - sy, shSlice + (i > 0 ? 1.8 : 0.9));
+        const dy = yStart + (sy / srcH) * drawH;
+        const dHeight = (sHeight / srcH) * drawH;
+        ctx.drawImage(img, 0, sy, srcW, sHeight, xStart, dy + waveY, drawW, dHeight);
+      }
+      ctx.restore();
+      return;
+    }
+
+    // 叶影海龙：轻柔悬浮起伏 + 细微叶须随流摇曳
+    if (swimStyle === 'seadragon') {
+      const bobY = Math.sin(tailPhase * 0.55) * drawH * 0.085;
+      const swayRot = Math.sin(tailPhase * 0.42) * 0.055;
+      ctx.translate(0, bobY);
+      ctx.rotate(swayRot);
+      ctx.drawImage(img, -drawW * 0.5, -drawH * 0.5, drawW, drawH);
+      ctx.restore();
+      return;
+    }
+
     // 使用 12 切片 + 充分像素重叠（1.8px），支持霜月河鳗中段连续波 & 百年玄鲶头重尾缓
     const slices = perfProfile.lowPower ? 7 : 12;
     const sw = srcW / slices;
@@ -1758,8 +1886,12 @@ export class CanvasRenderer {
     if (this.sim.phase === 'IDLE' || this.sim.phase === 'RESULT') return;
 
     const maxD = water.maxDepth;
-    const hx = this.sim.hookX + this.sim.hookSway;
-    const hy = depthToY(this.sim.hookDepth, maxD);
+    const useMouth =
+      (this.sim.phase === 'FIGHT' || this.sim.phase === 'BITE') &&
+      Number.isFinite(this.activeHookMouthX) &&
+      Number.isFinite(this.activeHookMouthY);
+    const hx = useMouth ? this.activeHookMouthX : this.sim.hookX + this.sim.hookSway;
+    const hy = useMouth ? this.activeHookMouthY : depthToY(this.sim.hookDepth, maxD);
     const tipX = this.rodTipWorldX ?? this.sim.boatX + 120;
     const tipY = this.rodTipWorldY ?? WATER_SURFACE_Y - 95;
 
