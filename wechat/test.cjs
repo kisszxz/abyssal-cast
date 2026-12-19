@@ -19,8 +19,10 @@ function tick(count=1) {
 function touch(name,x=500,y=1150) {
   events['Touch'+name]({changedTouches:[{identifier:1,clientX:x,clientY:y}]});
 }
-function tap(x){ touch('Start',x); touch('End',x); }
+function tap(x=400,y=1150){ touch('Start',x,y); touch('End',x,y); }
 const {sim,sm}=require('./dist/game.js');
+tap(360,1060); tick();
+assert.ok(new Set(sim.swimmers.map(s=>s.species.id)).size>1);
 touch('Start',360,500); touch('Move',210,500); tick(20); touch('End');
 assert.equal(sim.boatDir,-1);
 tap(); tick(15);
@@ -30,6 +32,7 @@ events.Hide(); tick(50); events.Show(); tick(20);
 assert.ok(sim.hookDepth>0.5);
 function bite() {
   sim.hookDepth=5;
+  sim.swimmers=[sim.makeSwimmer(require('./dist/src/config/fish').getFishById('silver_minnow'),true,'normal')];
   tap();
   assert.equal(sim.phase,'HOVERING');
   for(let i=0;i<300 && sim.phase!=='BITE';i++){
@@ -58,6 +61,63 @@ events.Hide();
 delete require.cache[require.resolve('./dist/game.js')];
 const reloaded=require('./dist/game.js');
 assert.equal(reloaded.sm.state.backpack.length,1);
-tap(120);
-assert.equal(reloaded.sm.state.backpack.length,0);
-console.log('OK: turn, cast, suspend, sink, bite, fight, catch, retry, snap, close, reload, sell');
+const store=reloaded.sm, s=store.state;
+const {getFishById,getFishByWater}=require('./dist/src/config/fish');
+assert.equal(getFishByWater('qingxi').length,7);
+for(const fish of getFishByWater('qingxi')) assert.ok(require('node:fs').existsSync(__dirname+'/dist/assets/fish/'+fish.id+'.webp'));
+tap(360,1170); // cover -> town
+tap(140,280);
+const initial=s.baits.wheat_bait;
+tap(562,314);
+assert.equal(s.baits.wheat_bait,initial+5);
+tap(381,450);
+assert.equal(s.currentBaitId,'worm_bait');
+tap(341,1190);
+const first=s.backpack[0].instanceId;
+const write=wx.setStorageSync;
+wx.setStorageSync=()=>{throw Error('full');};
+tap(522,320);
+assert.equal(s.backpack.length,1);
+assert.equal(s.pond.fishes.length,0);
+wx.setStorageSync=write;
+tap(522,320);
+assert.equal(s.pond.fishes[0].instanceId,first);
+assert.equal(s.backpack.length,0);
+const special=store.addCatch(getFishById('crimson_koi'),3,10,'moon').catchItem;
+store.addCatch(getFishById('qingxi_carp'),2);
+tick();
+tap(550,1080); tap(210,690); // cancel
+assert.equal(s.backpack.length,2);
+tap(550,1080); tap(470,690);
+assert.equal(s.backpack.length,1);
+assert.equal(s.backpack[0].instanceId,special.instanceId);
+assert.equal(s.pond.fishes.length,1);
+tap(590,186);
+tap(570,305); tap(589,1180); tap(510,320);
+assert.equal(s.pond.fishes.length,0);
+assert.equal(s.backpack[1].instanceId,first);
+tap(590,186); tap(111,1180);
+tap(134,1198); tick(); tap(590,186);
+s.gold=2000;
+tap(140,570); tap(360,509); tap(470,690);
+assert.equal(s.rodLevel,1);
+tap(590,186);
+tap(570,530); tap(360,509); tap(470,690);
+assert.equal(s.boatLevel,1);
+tap(590,186);
+const q=s.dailyQuests.find(q=>q.type==='deliver_fish');
+q.fishId='crimson_koi';
+assert.equal(store.claimDailyQuest(q.id).ok,false);
+assert.ok(s.backpack.includes(special));
+const normal=store.addCatch(getFishById('crimson_koi'),3).catchItem;
+tap(152,796);
+tap(360,408+214*s.dailyQuests.indexOf(q)); tap(470,690);
+assert.ok(q.claimed);
+assert.ok(s.backpack.includes(special) && !s.backpack.includes(normal));
+tap(590,186); tap(505,942);
+s.baits.worm_bait=1;
+tap(); tick(30);
+assert.equal(store.getCurrentBait().id,'worm_bait');
+tap(100); tick();
+assert.equal(store.getCurrentBait().id,'wheat_bait');
+console.log('OK: cast, fight, snap, reload, shop, pond rollback, protection, sale, gear, quests and bait');

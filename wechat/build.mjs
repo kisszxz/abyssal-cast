@@ -3,7 +3,12 @@ import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 process.chdir(fileURLToPath(new URL('../',import.meta.url)));
 const out='wechat/dist/';
-fs.rmSync(out,{recursive:true,force:true});
+function config(file) {
+  return fs.existsSync(out+file) ? JSON.parse(fs.readFileSync(out+file,'utf8')) : {};
+}
+const project=config('project.config.json');
+// Only regenerate owned outputs. Keep local DevTools settings and private config.
+for(const dir of ['src','assets']) fs.rmSync(out+dir,{recursive:true,force:true});
 function write(name,data){
   fs.mkdirSync(path.dirname(out+name),{recursive:true});
   fs.writeFileSync(out+name,data);
@@ -28,13 +33,24 @@ function compile(file){
 }
 compile('src/engine/state.js');
 compile('src/engine/fishing.js');
-for(const key of ['boats/wood_raft','fish/silver_minnow','scenes/qingxi-depth','waters/qingxi']){
+const assets = [
+  'boats/wood_raft','boats/wupeng','scenes/qingxi-depth','waters/qingxi',
+  'scenes/jade-dawn','scenes/qingxi-town','pond/qingxi-pond',
+  ...['ink','gold','moon','dragon'].map(v=>'variants/koi-'+v),
+  ...['silver_minnow','qingxi_carp','mandarin_fish','crimson_koi','ink_catfish',
+    'golden_dragon_carp','glass_koi'].map(id=>'fish/'+id)
+];
+for(const key of assets){
   const file='assets/'+key+'.webp';
   write(file,fs.readFileSync(file));
 }
 write('game.js',fs.readFileSync('wechat/game.js'));
 write('game.json',JSON.stringify({deviceOrientation:'portrait'}));
-write('project.config.json',JSON.stringify({compileType:'game',projectname:'jade-abyss-poc',appid:process.env.WX_APPID||'touristappid',setting:{es6:true}},null,2));
+write('project.config.json',JSON.stringify({
+  projectname:'jade-abyss', ...project, compileType:'game',
+  appid:process.env.WX_APPID || project.appid || 'touristappid',
+  setting:{...project.setting,es6:true}
+},null,2));
 // Tiny mono PCM cues, without an audio encoder dependency.
 for(const [name,freq] of [['cast',440],['bite',880],['catch',660]]){
   const n=4800, data=Buffer.alloc(44+n*2);
