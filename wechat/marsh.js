@@ -1,3 +1,4 @@
+const {computeWeedBands}=require('./src/render/luhuaWeed.js');
 const {LUHUA_WEATHER_GRADES, LUHUA_FIREFLY_CONFIG}=require('./src/config/luhua.js');
 const {ART_ASSETS}=require('./src/config/artAssets.js');
 const {depthToY, STAGE_W, WATER_SURFACE_Y}=require('./src/engine/fishing.js');
@@ -35,19 +36,21 @@ module.exports=function marsh(ctx,art,paint,sim,fishArt,text) {
     const {minM,maxM}=water.mechanics.weedZone;
     const bed=depthToY(maxM,water.maxDepth);
     const high=depthToY(minM,water.maxDepth);
-    ctx.save();ctx.globalAlpha=.46;
-    for(let gx=6;gx<1600;gx+=43) {
-      const x=gx-sim.cameraX;
-      if(x< -120||x>840) continue;
-      ctx.save();
-      ctx.beginPath();ctx.rect(-1600,high-25,3200,bed-high+45);
-      for (const gap of sim.weedGaps) ctx.rect(gap-sim.cameraX+88,high-25,-176,bed-high+45);
-      ctx.clip();
-      const w=110+Math.sin(gx)*21;
-      layer('river-grass',x,bed+8,w,0,.5,-1.06+.15*Math.sin(t*1.5+gx));
-      ctx.restore();
+    for(const band of computeWeedBands(1600,sim.weedGaps,88)){
+      const x=band.x-sim.cameraX, image=art['weed-'+band.seed];
+      if(x>720 || x+band.w<0) continue;
+      const h=(bed-high)/145;
+      if(image){
+        ctx.save();
+        ctx.translate(x,bed);
+        ctx.transform(1,0,.024*Math.sin(t*1.2+band.seed),1,0,0);
+        ctx.drawImage(image,0,-157*h,band.w,169*h);
+        ctx.restore();
+      } else text('缠草带',x+band.w/2,bed-25,21,'#ddce97');
+      if(sim.weedTangled && sim.hookX>=band.x && sim.hookX<=band.x+band.w){
+        paint.glow(sim.hookX-sim.cameraX,depthToY(sim.hookDepth,water.maxDepth),44,'rgba(255,209,88,.55)');
+      }
     }
-    ctx.restore();
     if(['SINKING','HOVERING'].includes(sim.phase)) {
       for(const gap of sim.weedGaps) {
         const x=gap-sim.cameraX;
@@ -59,7 +62,7 @@ module.exports=function marsh(ctx,art,paint,sim,fishArt,text) {
     if(pass?.isLuhuaLegend && sim.phase!=='FIGHT') {
       ctx.save();
       ctx.globalAlpha=.55;
-      fishArt(pass.speciesId,'normal',pass.x-sim.cameraX,834,436,1,t*2);
+      fishArt(pass.speciesId,'normal',pass.x-sim.cameraX,834,436,1,t*2,true);
       ctx.restore();
       if(sim.siltPlumeTimer>0) {
         for(let i=0;i<25;i++) {

@@ -1,3 +1,4 @@
+const drawAngler=require('./angler.js');
 const {getNpcById}=require('./src/config/npcs.js');
 const { GameStateManager } = require('./src/engine/state.js');
 const { FishingSimulation, depthToY } = require('./src/engine/fishing.js');
@@ -40,6 +41,7 @@ const pictures=require('./images.js')(wx,art);
 for (const [id, path] of Object.entries({
   sky:'waters/qingxi', river:'scenes/qingxi-depth', boat:'boats/wood_raft', skiff:'boats/wupeng',
   dawn:'scenes/jade-dawn',town:'scenes/qingxi-town',pond:'pond/qingxi-pond',
+  ...Object.fromEntries(species.map(sp=>[sp.id+'-ink','fish/'+sp.id+'-ink'])),
   ...Object.fromEntries(species.map(sp=>[sp.id,'fish/'+sp.id])),
   ...Object.fromEntries(['ink','gold','moon','dragon'].map(v=>[v,'variants/koi-'+v]))
 })) {
@@ -264,9 +266,9 @@ function action(label,x,y,w,h,run,bright=false) {
   text(label,x+w/2,y+h/2,h>80?34:26,run?paper:'#91aaa5',w-18);
   if (run) buttons.push({x,y,w,h,run});
 }
-function fishArt(id,variant,x,y,w,dir=-1,phase=null) {
+function fishArt(id,variant,x,y,w,dir=-1,phase=null,shadow=false) {
   const skin = ['qingxi_carp','crimson_koi'].includes(id) && art[variant];
-  const image = skin || art[id];
+  const image = shadow ? art[id+'-ink'] : skin || art[id];
   ctx.save();
   ctx.translate(x,y);
   ctx.scale(-dir,1);
@@ -328,7 +330,7 @@ function cover() {
   text('一 叶 轻 舟   ·   一 竿 山 海',360,titleY+94,26,art.dawn?ink:gold);
   action(state.currentWaterId==='luhua'?'再 赴 芦 泽':'泛 舟 青 溪',182,1010,356,96,depart,true);
   text('入  镇',360,1172,32,gold);
-  text('v0.5.2',360,1244,20,'#97b4a8');
+  text('v0.5.3',360,1244,20,'#97b4a8');
   for(const a of [212,430]) box(a,1172,78,1,'#ac905e');
   buttons.push({x:244,y:1128,w:232,h:90,run:town});
 }
@@ -494,8 +496,8 @@ function book() {
   },bookWater===id));
   getFishByWater(bookWater).forEach((sp,i)=>{
     const record=state.codex[sp.id], y=378+108*i;
-    if (record) fishArt(sp.id,'normal',136,y,148);
-    else text('？',136,y,42,'#80aca1');
+    plate(56,y-43,164,86,record?'#22504e':'#839f8d','#627c6e',13);
+    fishArt(sp.id,'normal',138,y,148,-1,null,!record);
     text(record?sp.name:'尚未发现',334,y-20,28);
     text(grades[sp.rarity]+'  ·  '+sp.minDepth+'–'+sp.maxDepth+' 米',334,y+23,22,gold);
     text(record?'共 '+record.count+' 尾':'偏爱',562,y-20,23);
@@ -591,6 +593,108 @@ function sheet() {
     action('确定',391,656,210,80,()=>{const run=confirm.run;confirm=null;run();},true);
   }
 }
+function riverHeader(water,idle) {
+  const glass='rgba(7,37,42,.78)',edge='rgba(222,192,135,.42)';
+  const capacity=sm.getBackpackGear().capacity;
+  plate(20,14,358,54,glass,edge,15);
+  text(water.name,90,41,25,gold);
+  text('·  '+state.gold+' 文  ·',203,41,22,paper,104);
+  text('鱼护 '+state.backpack.length+'/'+capacity,311,41,22,'#b6dbcd',110);
+  plate(20,76,404,51,glass,edge,15);
+  const max=sm.getMaxDurability();
+  text('耐久 '+state.durability+'/'+max,99,102,21,'#d0e1da',145);
+  plate(179,97,128,10,'#0b3b40','transparent',5);
+  if(state.durability) plate(179,97,128*state.durability/max,10,'#319681','transparent',5);
+  plate(318,84,94,35,'rgba(113,99,59,.34)',edge,14);
+  text(sim.weather.name,365,102,21,gold);
+  if(!idle) return;
+  buttons.push({x:20,y:8,w:358,h:62,run:()=>open('bag')});
+  const goal=sm.getNoviceGuideTarget();
+  if(goal){
+    plate(20,152,234,48,glass,edge,16);
+    text('目标 '+goal.step+'/3',78,176,21,gold);
+    text(goal.title+' ›',191,176,21);
+    buttons.push({x:20,y:138,w:234,h:74,run:()=>tip(goal.desc.replace('背箱','鱼护'))});
+  }
+  for(const [i,name] of ['sound','bag'].entries()){
+    const y=166+i*80;
+    plate(629,y-33,66,66,glass,edge,17);
+    ctx.save();ctx.translate(662,y);
+    ctx.strokeStyle=gold;ctx.lineWidth=2.5;ctx.lineJoin='round';ctx.lineCap='round';
+    ctx.beginPath();
+    if(!i){
+      ctx.moveTo(-14,8);ctx.lineTo(-10,2);ctx.quadraticCurveTo(-10,-12,0,-12);
+      ctx.quadraticCurveTo(10,-12,10,2);ctx.lineTo(14,8);ctx.closePath();
+      ctx.moveTo(0,-15);ctx.lineTo(0,-12);ctx.moveTo(-3,13);ctx.lineTo(3,13);
+      if(state.muted){ctx.moveTo(-15,-15);ctx.lineTo(15,15);}
+    } else {
+      ctx.strokeRect(-11,-13,22,26);
+      ctx.moveTo(-5,-13);ctx.lineTo(-5,13);
+      for(const d of [-6,0,6]){ctx.moveTo(0,d);ctx.lineTo(6,d);}
+    }
+    ctx.stroke();ctx.restore();
+    buttons.push({x:621,y:y-39,w:82,h:78,run:()=>open(name)});
+  }
+}
+function depthGuide(water,toY) {
+  for(const band of water.layers){
+    const y=toY(band.minM);
+    if(band.minM) for(let x=14;x<720;x+=22) box(x,y,10,1.5,'rgba(217,244,221,.14)');
+    plate(17,y+12,110,46,'rgba(5,34,39,.74)','rgba(203,209,163,.18)',10);
+    text(band.name,72,y+26,20,'#e2dfc8');
+    text(band.minM+'–'+band.maxM+' m',72,y+46,17,'#a9ccc4');
+  }
+}
+function riverDock(reeds,cam){
+  const guide=reeds?marsh.fireflies(elapsed):'';
+  const spot=sim.hotspot.x-cam;
+  const inView=spot>55 && spot<665;
+  if(inView && !guide){
+    const x=Math.min(648,Math.max(72,spot));
+    paint.ripple(spot,342,48+8*Math.sin(elapsed*2),.54);
+    const sy=Math.abs(spot-(sim.boatX-cam))<208? (x>545 || x<325?405:178):302;
+    plate(x-63,sy-14,126,28,'rgba(5,33,37,.84)','#8b815b',14);
+    text('灵泉鱼窝',x,sy,19,sim.isDropInHotspot()?gold:paper);
+  }
+  const hint=guide||(!state.totalCaught||inView?'按住江面左右滑动移舟 · 点底轮抛竿':spot<0?'← 向左移舟寻找鱼窝':'向右移舟寻找鱼窝 →');
+  plate(175,355,370,34,'rgba(6,39,41,.56)','transparent',17);
+  text(hint,360,372,20,'#eee7cb',355);
+  const choices=BAITS.filter(b=>state.baits[b.id]>0);
+  const list=choices.length>4?[selectedBait()]:choices;
+  if(!list.length) action('鱼饵用尽 · 回镇补给',202,990,316,60,town);
+  const step=148;
+  list.forEach((b,i)=>{
+    const x=360+(i-(list.length-1)/2)*step, active=b.id===state.currentBaitId;
+    plate(x-69,997,138,49,active?'rgba(102,80,35,.6)':'rgba(9,39,45,.88)',active?gold:'#395456',15);
+    ctx.save();ctx.translate(x-45,1021);
+    if(b.id==='worm_bait'){
+      ctx.beginPath();ctx.moveTo(-10,6);ctx.bezierCurveTo(-6,-18,3,14,10,-6);
+      ctx.lineCap='round';ctx.strokeStyle=b.color;ctx.lineWidth=6;ctx.stroke();
+    } else if(b.id==='shrimp_bait'){
+      ctx.beginPath();ctx.arc(0,0,7,1,5.6);ctx.lineWidth=6;ctx.strokeStyle=b.color;ctx.stroke();
+      paint.circle(5,-5,2,'#462616');
+    } else {
+      paint.circle(0,0,8,b.color,'#f4dfb3');
+      paint.circle(-2,-2,2,'#fff3ce');
+    }
+    ctx.restore();
+    text(b.name.slice(0,2)+' '+state.baits[b.id]+(choices.length>4?' ›':''),x+12,1022,23,paper,94);
+    buttons.push({x:x-72,y:985,w:144,h:72,run:()=>{
+      if(active || choices.length>4) open('bait'); else sm.selectBait(b.id);
+    }});
+  });
+  for(const [x,label,run,from,to] of [[20,'山海鱼谱',()=>open('book'),'#15383e','#0b2029'],[475,'回青溪镇',town,'#553721','#27190f']]){
+    const g=ctx.createLinearGradient(0,1100,0,1182);
+    g.addColorStop(0,from);g.addColorStop(1,to);
+    plate(x,1100,225,82,g,'#987e52',18);
+    text(label,x+112,1141,29);
+    buttons.push({x,y:1084,w:225,h:114,run});
+  }
+  const count=state.dailyQuests.filter(q=>sm.isDailyQuestReady(q)).length;
+  if(count){paint.circle(689,1106,16,'#a43727',paper,2);text(String(count),689,1106,21);}
+  ctx.save();ctx.translate(360,1130);ctx.scale(.87,.87);paint.reel(0,0,'抛竿入水');ctx.restore();
+  buttons.push({x:250,y:1058,w:220,h:177,run:cast});
+}
 function river() {
   const water=sm.getCurrentWater(), reeds=water.id==='luhua';
   const toY=d=>depthToY(d,water.maxDepth);
@@ -612,6 +716,17 @@ function river() {
     ctx.strokeStyle='rgba(255,255,255,.56)'; ctx.lineWidth=1.5; ctx.stroke();
   }
   if (!reeds && sim.weather.tint) box(0,viewTop,720,1004-viewTop,sim.weather.tint);
+  if(p!=='RESULT') depthGuide(water,toY);
+  ctx.save();
+  for(let i=0;i<4;i++){
+    ctx.beginPath();
+    for(let x=0;x<=730;x+=10){
+      const y=349+14*i+4*Math.sin(x*.025+elapsed+i)+3*Math.cos(x*.05-elapsed*.7);
+      if(x===0)ctx.moveTo(x,y);else ctx.lineTo(x,y);
+    }
+    ctx.lineWidth=2;ctx.strokeStyle='rgba(237,247,194,'+(.14-i*.03)+')';ctx.stroke();
+  }
+  ctx.restore();
   for (const t of sim.treasures) {
     paint.treasure(t.kind,t.x-cam,toY(t.depth)+Math.sin(t.bobPhase)*6);
   }
@@ -624,11 +739,16 @@ function river() {
   ctx.save();
   ctx.translate(bx,310+bob);
   ctx.scale(dir,1);
-  if (boat) ctx.drawImage(boat,-130,-48,260,87);
+  let hand={x:-10,y:1};
+  if(boat && state.boatLevel){
+    ctx.drawImage(boat,-150,-52,300,100);
+    hand=drawAngler(ctx,19.5,16,elapsed,p,sim.fightTension);
+    paint.glow(136,-16,21,'rgba(255,175,76,.54)');
+  } else if (boat) ctx.drawImage(boat,-130,-48,260,87);
   else box(-100,10,200,20,'#be985b');
   ctx.restore();
   const load=p==='FIGHT'?sim.fightTension/100:0;
-  const [rodX,ty]=paint.rod(bx+dir*(state.boatLevel?58:-10),311+bob,dir,load,state.boatLevel?108:161);
+  const [rodX,ty]=paint.rod(bx+dir*hand.x,310+bob+hand.y,dir,load,state.boatLevel?126:161);
   for (let i=0;i<22;i++) {
     const x=(i*113+Math.sin(elapsed+i)*12+720)%720;
     const y=983-(i*97+elapsed*18)%621;
@@ -642,7 +762,20 @@ function river() {
     const w=fish.species.sizePx*2.65;
     const drift=hooked?0:Math.sin(fish.tailPhase*.28)*5*(1-fish.interest);
     const y=hooked?hy:toY(fish.depth)+drift;
-    fishArt(fish.species.id,fish.variant,hooked?hx-fish.dir*w*.445:x,y,w,fish.dir,fish.tailPhase);
+    const sp=fish.species, cx=hooked?hx-fish.dir*w*.445:x;
+    const hidden=!(hooked && p==='FIGHT') &&
+      ((sp.rarity!=='common' && !state.codex[sp.id]) || !sm.hasVariantRecord(sp.id,fish.variant));
+    const special=fish.variant && fish.variant!=='normal';
+    ctx.save();
+    if(special || sp.rarity==='secret') paint.glow(cx,y,w*.52,'rgba(242,193,83,.32)');
+    if(hidden) {
+      ctx.globalAlpha=.8;
+      if(y>740) paint.glow(cx,y,w*.66,'rgba(87,180,155,.20)');
+    }
+    fishArt(sp.id,fish.variant,cx,y,w,fish.dir,fish.tailPhase,hidden);
+    if(hidden && sp.rarity==='boss') paint.circle(cx+fish.dir*w*.32,y,2.6,'#d3a658');
+    if(special) {ctx.translate(cx,y-6);ctx.rotate(Math.PI/4);box(-3,-3,6,6,gold);}
+    ctx.restore();
   }
   if (p !== 'IDLE' && p !== 'RESULT') {
     const t = 1-flight/0.42, x = rodX+(hx-rodX)*t, y = ty+(hy-ty)*t-220*t*(1-t);
@@ -658,26 +791,12 @@ function river() {
       paint.circle(x,y,5,sm.getCurrentBait().color,gold);
     }
   }
-  paint.fade(838,1005,'rgba(6,32,35,0)',deep);
+  paint.fade(893,1005,'rgba(6,32,35,0)',deep);
+  paint.fade(1004,viewBottom,deep,'#051119');
   for(const pop of sim.popups) text(pop.text,Math.max(200,Math.min(520,pop.x-cam)),pop.y,25,pop.color,384);
-  plate(20,18,424,96,'rgba(6,39,42,.80)','#af9868',15);
-  text(water.name,110,47,30,gold);
-  text('鱼护 '+state.backpack.length+'/'+sm.getBackpackGear().capacity+'   ·   '+state.gold+' 文',307,47,25);
-  text(sim.weather.name,82,86,23);
-  text('耐久 '+state.durability+'/'+sm.getMaxDurability(),204,86,22);
-  box(290,82,128,9,'#052326');
-  box(290,82,128*state.durability/sm.getMaxDurability(),9,'#6cc6a8');
+  riverHeader(water,p==='IDLE');
   if (p==='IDLE') {
-    action('声音',570,24,118,72,()=>open('sound'));
-    const bait=selectedBait();
-    action(bait.name+' ×'+state.baits[bait.id]+'  ·  换饵',22,914,354,74,()=>open('bait'));
-    action('山海鱼谱',495,914,202,74,()=>open('book'));
-    const guide=reeds?marsh.fireflies(elapsed):'';
-    text(guide||(!state.totalCaught?'左右滑动移舟，轻点抛竿':sim.isDropInHotspot()?'落点在鱼窝内':sim.hotspot.x>sim.getCastDropX()?'向右移舟寻找鱼窝 →':'← 向左移舟寻找鱼窝'),360,1024,25,gold);
-    action('鱼护',18,1108,180,110,()=>open('bag'));
-    paint.reel(360,1154,'抛竿入水');
-    buttons.push({x:218,y:1055,w:284,h:202,run:cast});
-    action('回镇',522,1108,180,110,town);
+    riverDock(reeds,cam);
   } else if (p==='RESULT') {
     const r=sim.lastResult, item=r.catchItem;
     paint.scroll(r,sim.resultElapsed,fishArt,item?nameOf(item):'');
@@ -732,7 +851,7 @@ function draw() {
   if (panel) sheet();
   if (!panel && pictures.failed.size && (scene!=='river'||sim.phase==='IDLE')) {
     const first=pictures.failed.keys().next().value;
-    action('0.5.2 · '+pictures.failed.size+' 张未加载 · '+first+' · 点此重试',93,797,534,75,()=>pictures.retry());
+    action('0.5.3 · '+pictures.failed.size+' 张未加载 · '+first+' · 点此重试',93,797,534,75,()=>pictures.retry());
   }
   ctx.restore();
   if (storageError || (message && until>elapsed)) {

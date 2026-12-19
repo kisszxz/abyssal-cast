@@ -1,4 +1,5 @@
-import {compileImage} from './images.mjs';
+import {createRequire} from 'node:module';
+import {compileImage,silhouette,weedStrip} from './images.mjs';
 import {score,effects} from "./score.mjs";
 import fs from 'node:fs';
 import path from 'node:path';
@@ -35,6 +36,9 @@ function compile(file){
 }
 compile('src/engine/state.js');
 compile('src/engine/fishing.js');
+compile('src/render/luhuaWeed.js');
+const {drawWeedBand,computeWeedBands}=createRequire(import.meta.url)('./dist/src/render/luhuaWeed.js');
+write('angler.js',fs.readFileSync('wechat/angler.js'));
 const assets = [
   'boats/wood_raft','boats/wupeng','scenes/qingxi-depth','waters/qingxi',
   'scenes/jade-dawn','scenes/qingxi-town','pond/qingxi-pond',
@@ -47,6 +51,10 @@ async function picture(key,stem){
   const {ext,bytes}=await compileImage(key);
   paths[stem]=stem+'.'+ext;
   write(paths[stem],bytes);
+  if(key.startsWith('fish/')){
+    paths[stem+'-ink']=stem+'-ink.png';
+    write(paths[stem+'-ink'],await silhouette(bytes));
+  }
 }
 for(const key of assets) await picture(key,'assets/'+key);
 write('game.js',fs.readFileSync('wechat/game.js'));
@@ -54,13 +62,20 @@ write('paint.js',fs.readFileSync('wechat/paint.js'));
 write('marsh.js',fs.readFileSync('wechat/marsh.js'));
 const packs = {
   atlas:['scenes/atlas'],
-  luhua:['surface','depth','roots','driftwood','egret','lotus','reeds-left','reeds-right'].map(id=>'scenes/luhua/'+id).concat('pond/river-grass'),
+  luhua:['surface','depth','roots','driftwood','egret','lotus','reeds-left','reeds-right'].map(id=>'scenes/luhua/'+id),
   marshFish:['reed_loach','yellow_catfish','firefly_bream','amber_snakehead','moon_eel',
     'ancient_shadow_catfish','firefly_silk_loach'].map(id=>'fish/'+id),
   shops:['tea','tackle','boat'].map(id=>'scenes/shops/'+id),
   garden:['pond-lv3','pond-lv4','pond-lv1','pond-lv2','pond-lamp','pond-lotus','river-grass'].map(id=>'pond/'+id)
 };
 const manifest=Object.fromEntries(Object.entries(packs).map(([name,keys])=>[name,keys.map(key=>path.basename(key))]));
+manifest.marshFish.push(...manifest.marshFish.map(id=>id+'-ink'));
+for(const {seed} of computeWeedBands(1600,[520,1090],88)){
+  const id='weed-'+seed;
+  paths['luhua/'+id]='luhua/'+id+'.png';
+  write(paths['luhua/'+id],weedStrip(drawWeedBand,seed));
+  manifest.luhua.push(id);
+}
 write('artPacks.js','module.exports = '+JSON.stringify(manifest)+';\n');
 const subpackages=[];
 for(const [name,keys] of Object.entries(packs)){

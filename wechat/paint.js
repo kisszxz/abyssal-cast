@@ -68,7 +68,10 @@ module.exports = function painter(ctx, text, plate) {
   }
   function reel(x,y,label) {
     circle(x,y,99,'#072929','#927543',3);
-    circle(x,y,91,'#125b53',brass,4);
+    const enamel=ctx.createLinearGradient(x-40,y-90,x+44,y+90);
+    enamel.addColorStop(0,'#449581'); enamel.addColorStop(.54,'#227365'); enamel.addColorStop(1,'#0f4845');
+    circle(x,y,91,enamel,brass,4);
+    circle(x,y,63,null,'rgba(244,205,133,.36)',1.5);
     circle(x,y,82,null,'#83b7a1',1);
     for(let i=0;i<40;i++){
       const a=i*Math.PI/20;

@@ -22,3 +22,21 @@ export async function compileImage(key) {
   ctx.drawImage(image,0,0,w,h);
   return {ext:jpg?'jpg':'png',bytes:jpg?canvas.toBuffer('image/jpeg',84):canvas.toBuffer('image/png')};
 }
+
+// Bake masks on the build machine so the phone needs only drawImage, even on first launch.
+export async function silhouette(bytes) {
+  const img=await graphics.loadImage(bytes);
+  const canvas=graphics.createCanvas(img.width,img.height);
+  const ctx=canvas.getContext('2d');
+  ctx.drawImage(img,0,0);
+  ctx.globalCompositeOperation='source-in';
+  ctx.fillStyle='#071920';
+  ctx.fillRect(0,0,img.width,img.height);
+  return canvas.toBuffer('image/png');
+}
+
+export function weedStrip(draw,seed) {
+  const canvas=graphics.createCanvas(500,169);
+  draw(canvas.getContext('2d'),0,12,500,145,0,seed);
+  return canvas.toBuffer('image/png');
+}

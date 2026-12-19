@@ -412,3 +412,41 @@ tap(610,185);tap(505,942);tap(610,1160);
 tap(140,280);tap(556,392);
 assert.equal(again.state.npcAffinity.linniang,63);
 console.log('OK: repeat jig, drag, NPC chats, protected gifts, cancel, rollback, discount and reload');
+
+// Observe actual drawImage calls. A normal sprite must never leak through a missing mask.
+delete saves[slot];
+const drawn=[],labels=[];
+wx.createCanvas=()=>({getContext:()=>new Proxy({
+  drawImage(img){drawn.push(img.path);},fillText(t){labels.push(t);}
+},{get:(o,k)=>o[k] || (String(k).includes('Gradient')?()=>({addColorStop(){}}):()=>{})})});
+wx.createImage=()=>({width:320,height:160,set src(path){this.path=path;this.onload();}});
+const ui=restart(), lake=require('./dist/game.js').sim;
+ui.state.boatLevel=1;
+ui.selectWater('luhua');
+tap(360,1060);
+const swimmer=lake.makeSwimmer(getFishById('moon_eel'),true,'normal');
+const plain=lake.makeSwimmer(getFishById('reed_loach'),true,'normal');
+lake.swimmers=[swimmer,plain];
+lake.update=()=>{}; // Hold the snapshot at each phase without running the physics clock.
+function renderPhase(phase){
+  lake.phase=phase;lake.activeSwimmer=swimmer;
+  for(const f of lake.swimmers) f.x=lake.cameraX+340;
+  drawn.length=labels.length=0;
+  events.Show();tick();
+}
+renderPhase('IDLE');
+assert.ok(drawn.includes('marshFish/moon_eel-ink.png') && !drawn.includes('marshFish/moon_eel.png'));
+assert.ok(drawn.includes('marshFish/reed_loach.png'));
+assert.ok(drawn.some(path=>path.startsWith('luhua/weed-')));
+assert.ok(['芦影浅滩','琥珀幽潭','玄泽深处'].every(t=>labels.includes(t)));
+tap(120,1141);assert.ok(drawn.includes('marshFish/reed_loach-ink.png'));
+tap(590,186);tap(665,246);assert.ok(labels.includes('随身鱼护'));tap(590,186);
+ui.state.baits={wheat_bait:3,worm_bait:2};tick();tap(435,1020);
+assert.equal(ui.state.currentBaitId,'worm_bait');
+renderPhase('BITE');assert.ok(drawn.includes('marshFish/moon_eel-ink.png'));
+renderPhase('FIGHT');assert.ok(drawn.includes('marshFish/moon_eel.png'));
+ui.state.codex.moon_eel={count:1,maxWeight:3};
+renderPhase('IDLE');assert.ok(drawn.includes('marshFish/moon_eel.png'));
+swimmer.variant='gold';
+renderPhase('IDLE');assert.ok(drawn.includes('marshFish/moon_eel-ink.png'));
+console.log('OK: ink masks, reveal, variant mystery, web weed bands, depths, bag and bait controls');
